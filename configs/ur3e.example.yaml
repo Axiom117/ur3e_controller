@@ -1,0 +1,22 @@
+# Illustrative limits only: replace them with measured experiment envelopes.
+# The mock pose must remain inside the Cartesian bounds before connecting RTDE.
+backend: mock                 # Change to rtde only on the Windows execution station.
+host: "192.168.1.10"          # Robot address; never the macOS host.
+state_publish_endpoint: "tcp://0.0.0.0:5561"
+state_rate_hz: 50
+command_timeout_s: 1.0
+disable_servos_on_stop: false # Do not remove holding torque automatically.
+mock_realtime: false
+
+limits:
+  joint_min_rad: [-6.283185307179586, -6.283185307179586, -6.283185307179586,
+                  -6.283185307179586, -6.283185307179586, -6.283185307179586]
+  joint_max_rad: [6.283185307179586, 6.283185307179586, 6.283185307179586,
+                  6.283185307179586, 6.283185307179586, 6.283185307179586]
+  max_joint_speed_rad_s: 0.5
+  max_joint_acceleration_rad_s2: 1.0
+  cartesian_min_mm: [-500, -500, 50]
+  cartesian_max_mm: [500, 500, 700]
+  max_tcp_speed_mm_s: 100
+  max_tcp_acceleration_mm_s2: 250
+  max_rotation_rad: 6.283185307179586
