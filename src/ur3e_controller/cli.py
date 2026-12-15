@@ -47,6 +47,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 host=args.http_host,
                 port=args.http_port,
                 model_dir=args.model_dir,
+                dh=config.dh,
             )
         script = load_script(args.script)
         if args.command == "run-script" and args.dry_run:

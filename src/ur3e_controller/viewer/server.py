@@ -10,6 +10,7 @@ from urllib.parse import quote, unquote, urlparse
 from mrex_contracts import ManipulatorState, ManipulatorStateFlags
 
 from ..errors import ConfigurationError
+from ..kinematics import DhParameters, UR3E_DH, forward_frames
 from ..state.mirror import STATE_TOPIC, STATE_TOPIC_SIZE, STATE_WIRE_SIZE
 from .model import ModelConfig, load_model
 from .page import VIEWER_HTML
@@ -112,20 +113,24 @@ class ZmqStateSubscriber:
         self._context.term()
 
 
-def _state_payload(frame: ManipulatorState) -> dict[str, object]:
+def _state_payload(
+    frame: ManipulatorState,
+    dh: DhParameters = UR3E_DH,
+) -> dict[str, object]:
     return {
         "seq": frame.seq,
         "timestamp_ns": frame.timestamp_ns,
         "device_id": frame.device_id,
         "joints_rad": list(frame.joint_positions),
+        "frames": forward_frames(frame.joint_positions, dh=dh),
         "servo_enabled": bool(frame.state_flags & ManipulatorStateFlags.SERVO_ENABLED),
         "moving": bool(frame.state_flags & ManipulatorStateFlags.MOVING),
         "limit_or_estop": bool(frame.state_flags & ManipulatorStateFlags.LIMIT_OR_ESTOP),
     }
 
 
-def _sse_frame(frame: ManipulatorState) -> bytes:
-    data = json.dumps(_state_payload(frame), separators=(",", ":"))
+def _sse_frame(frame: ManipulatorState, dh: DhParameters = UR3E_DH) -> bytes:
+    data = json.dumps(_state_payload(frame, dh), separators=(",", ":"))
     return f"data: {data}\n\n".encode("utf-8")
 
 
@@ -154,7 +159,7 @@ class _ViewerHandler(BaseHTTPRequestHandler):
             if frame is None:
                 self._send_bytes(HTTPStatus.SERVICE_UNAVAILABLE, "application/json", b'{"detail":"no state yet"}\n')
                 return
-            body = json.dumps(_state_payload(frame), separators=(",", ":")).encode("utf-8") + b"\n"
+            body = json.dumps(_state_payload(frame, server.dh), separators=(",", ":")).encode("utf-8") + b"\n"
             self._send_bytes(HTTPStatus.OK, "application/json", body)
             return
         if path == "/events":
@@ -209,7 +214,7 @@ class _ViewerHandler(BaseHTTPRequestHandler):
                 if version == last_version:
                     self.wfile.write(b": keepalive\n\n")
                 else:
-                    self.wfile.write(_sse_frame(frame))
+                    self.wfile.write(_sse_frame(frame, server.dh))
                     last_version = version
                 self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError, OSError):
@@ -226,10 +231,12 @@ class ViewerHTTPServer(ThreadingHTTPServer):
         hub: StateHub,
         endpoint: str,
         model: ModelConfig | None = None,
+        dh: DhParameters = UR3E_DH,
     ) -> None:
         self.hub = hub
         self.endpoint = endpoint
         self.model = model
+        self.dh = dh
         self.closing = False
         super().__init__(address, _ViewerHandler)
 
@@ -244,10 +251,11 @@ def serve_viewer(
     host: str = "127.0.0.1",
     port: int = 8080,
     model_dir: str | Path | None = None,
+    dh: DhParameters = UR3E_DH,
 ) -> int:
     model = load_model(model_dir) if model_dir is not None else None
     hub = StateHub()
-    server = ViewerHTTPServer((host, port), hub, endpoint, model=model)
+    server = ViewerHTTPServer((host, port), hub, endpoint, model=model, dh=dh)
     try:
         subscriber = ZmqStateSubscriber(endpoint, hub)
     except Exception:

@@ -8,6 +8,13 @@ command_timeout_s: 1.0
 disable_servos_on_stop: false # Do not remove holding torque automatically.
 mock_realtime: true
 
+# Standard UR3e DH parameters in metres and radians (zero theta offsets).
+# Link twists must stay in the UR convention; a[0], a[3..5], d[1..2] are zero.
+dh:
+  a: [0.0, -0.24365, -0.21325, 0.0, 0.0, 0.0]
+  d: [0.15185, 0.0, 0.0, 0.13105, 0.08535, 0.0921]
+  alpha: [1.5707963267948966, 0.0, 0.0, 1.5707963267948966, -1.5707963267948966, 0.0]
+
 limits:
   joint_min_rad: [-6.283185307179586, -6.283185307179586, -6.283185307179586,
                   -6.283185307179586, -6.283185307179586, -6.283185307179586]

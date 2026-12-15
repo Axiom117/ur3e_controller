@@ -3,12 +3,14 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from dataclasses import replace
 
 import pytest
 import zmq
 from mrex_contracts import ManipulatorState, ManipulatorStateFlags
 
 from ur3e_controller.errors import ConfigurationError
+from ur3e_controller.kinematics import UR3E_DH, forward_frames
 from ur3e_controller.state.mirror import STATE_TOPIC, STATE_TOPIC_SIZE, STATE_WIRE_SIZE
 from ur3e_controller.viewer import (
     StateHub,
@@ -55,7 +57,9 @@ def test_viewer_server_serves_html_state_and_sse() -> None:
     base = f"http://127.0.0.1:{server.server_address[1]}"
     try:
         with urllib.request.urlopen(base + "/", timeout=2) as response:
-            assert "UR3e VIEWER" in response.read().decode("utf-8")
+            html = response.read().decode("utf-8")
+        assert "UR3e VIEWER" in html
+        assert "dhTransform" not in html and "const DH" not in html
         with pytest.raises(urllib.error.HTTPError) as error:
             urllib.request.urlopen(base + "/state", timeout=2)
         assert error.value.code == 503
@@ -65,6 +69,7 @@ def test_viewer_server_serves_html_state_and_sse() -> None:
             payload = json.loads(response.read())
         assert payload["seq"] == 7
         assert payload["joints_rad"] == [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]
+        assert len(payload["frames"]) == 7
         assert payload["servo_enabled"] and payload["moving"]
 
         with urllib.request.urlopen(base + "/events", timeout=3) as response:
@@ -188,3 +193,28 @@ def test_zmq_subscriber_forwards_latest_state_frame() -> None:
         subscriber.stop()
         publisher.close(linger=0)
         context.term()
+
+
+def test_viewer_payload_frames_use_configured_kinematics() -> None:
+    dh = replace(UR3E_DH, d=(0.16, 0.0, 0.0, 0.13105, 0.08535, 0.0921))
+    hub = StateHub()
+    server = ViewerHTTPServer(("127.0.0.1", 0), hub, "tcp://127.0.0.1:5561", dh=dh)
+    thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+    )
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        frame = _frame()
+        hub.publish(frame)
+        with urllib.request.urlopen(base + "/state", timeout=2) as response:
+            payload = json.loads(response.read())
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+    expected = [
+        [list(row) for row in matrix]
+        for matrix in forward_frames(frame.joint_positions, dh=dh)
+    ]
+    assert payload["frames"] == expected

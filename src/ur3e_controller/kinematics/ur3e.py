@@ -4,25 +4,15 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 from ..units import Joints, PoseMm, joints
-
-# Standard UR3e DH parameters (metres, radians).
-_DH_A = (0.0, -0.24365, -0.21325, 0.0, 0.0, 0.0)
-_DH_D = (0.15185, 0.0, 0.0, 0.13105, 0.08535, 0.0921)
-_DH_ALPHA = (math.pi / 2.0, 0.0, 0.0, math.pi / 2.0, -math.pi / 2.0, 0.0)
-
-D1 = _DH_D[0]
-D4 = _DH_D[3]
-D5 = _DH_D[4]
-D6 = _DH_D[5]
-A2 = _DH_A[1]
-A3 = _DH_A[2]
 
 Matrix = list[list[float]]
 Vector = tuple[float, float, float]
 
 _EPS = 1e-9
+_UR_ALPHA = (math.pi / 2.0, 0.0, 0.0, math.pi / 2.0, -math.pi / 2.0, 0.0)
 
 
 def _check_values(values: Sequence[float], count: int, label: str) -> tuple[float, ...]:
@@ -36,6 +26,42 @@ def _check_values(values: Sequence[float], count: int, label: str) -> tuple[floa
 
 def _check_six(values: Sequence[float], label: str) -> tuple[float, ...]:
     return _check_values(values, 6, label)
+
+
+@dataclass(frozen=True, slots=True)
+class DhParameters:
+    """Six-axis DH table in metres and radians with zero theta offsets.
+
+    The closed-form inverse kinematics assumes the standard UR link twist
+    sequence, so only link lengths and offsets (a and d) may vary.
+    """
+
+    a: tuple[float, ...]
+    d: tuple[float, ...]
+    alpha: tuple[float, ...]
+
+    def __post_init__(self) -> None:
+        a = _check_six(self.a, "dh a")
+        d = _check_six(self.d, "dh d")
+        alpha = _check_six(self.alpha, "dh alpha")
+        if any(abs(value - expected) > 1e-9 for value, expected in zip(alpha, _UR_ALPHA)):
+            raise ValueError("dh alpha must match the standard UR kinematic structure")
+        if any(a[index] != 0.0 for index in (0, 3, 4, 5)):
+            raise ValueError("dh a[0], a[3], a[4] and a[5] must be zero for UR inverse kinematics")
+        if any(d[index] != 0.0 for index in (1, 2)):
+            raise ValueError("dh d[1] and d[2] must be zero for UR inverse kinematics")
+        if a[1] == 0.0 or a[2] == 0.0:
+            raise ValueError("dh a[1] and a[2] must be non-zero link lengths")
+        object.__setattr__(self, "a", a)
+        object.__setattr__(self, "d", d)
+        object.__setattr__(self, "alpha", alpha)
+
+
+UR3E_DH = DhParameters(
+    a=(0.0, -0.24365, -0.21325, 0.0, 0.0, 0.0),
+    d=(0.15185, 0.0, 0.0, 0.13105, 0.08535, 0.0921),
+    alpha=_UR_ALPHA,
+)
 
 
 def _matmul(left: Matrix, right: Matrix) -> Matrix:
@@ -138,17 +164,37 @@ def _rotation_matrix_to_vector(rotation: Matrix) -> Vector:
     return (qx * scale, qy * scale, qz * scale)
 
 
-def _forward_matrix(q: Sequence[float]) -> Matrix:
+def _forward_transforms(q: Sequence[float], dh: DhParameters) -> tuple[Matrix, ...]:
     transform = _identity()
-    for theta, d, a, alpha in zip(q, _DH_D, _DH_A, _DH_ALPHA):
+    transforms = [transform]
+    for theta, d, a, alpha in zip(q, dh.d, dh.a, dh.alpha):
         transform = _matmul(transform, _dh_transform(theta, d, a, alpha))
-    return transform
+        transforms.append(transform)
+    return tuple(transforms)
 
 
-def forward_kinematics(joint_positions: Sequence[float]) -> PoseMm:
-    """Return UR3e TCP pose in mm + rotation-vector radians."""
+def _forward_matrix(q: Sequence[float], dh: DhParameters) -> Matrix:
+    return _forward_transforms(q, dh)[-1]
+
+
+def forward_frames(
+    joint_positions: Sequence[float],
+    *,
+    dh: DhParameters = UR3E_DH,
+) -> tuple[Matrix, ...]:
+    """Return base and per-joint homogeneous transforms in metres."""
     q = _check_six(joint_positions, "joints")
-    transform = _forward_matrix(q)
+    return _forward_transforms(q, dh)
+
+
+def forward_kinematics(
+    joint_positions: Sequence[float],
+    *,
+    dh: DhParameters = UR3E_DH,
+) -> PoseMm:
+    """Return TCP pose in mm + rotation-vector radians for the given DH table."""
+    q = _check_six(joint_positions, "joints")
+    transform = _forward_matrix(q, dh)
     rotation = [[transform[row][col] for col in range(3)] for row in range(3)]
     rx, ry, rz = _rotation_matrix_to_vector(rotation)
     return (
@@ -190,6 +236,7 @@ def inverse_kinematics(
     *,
     seed: Sequence[float] | None = None,
     joint_limits: Sequence[tuple[float, float]] | None = None,
+    dh: DhParameters = UR3E_DH,
 ) -> Joints:
     """Solve UR3e IK analytically and return the solution nearest ``seed``.
 
@@ -205,12 +252,14 @@ def inverse_kinematics(
             raise ValueError("joint_limits must contain exactly six (low, high) pairs")
         bounds = tuple((float(low), float(high)) for low, high in joint_limits)
 
+    d1, d4, d5, d6 = dh.d[0], dh.d[3], dh.d[4], dh.d[5]
+    a2, a3 = dh.a[1], dh.a[2]
     p = [pose[0] / 1000.0, pose[1] / 1000.0, pose[2] / 1000.0]
     rotation = _rotation_vector_to_matrix(pose[3:6])
     z6 = [rotation[row][2] for row in range(3)]
-    p05 = [p[row] - D6 * z6[row] for row in range(3)]
+    p05 = [p[row] - d6 * z6[row] for row in range(3)]
     r_squared = p05[0] * p05[0] + p05[1] * p05[1]
-    discriminant = r_squared - D4 * D4
+    discriminant = r_squared - d4 * d4
     if discriminant < -1e-7:
         raise ValueError("target pose is outside the UR3e workspace")
 
@@ -220,11 +269,11 @@ def inverse_kinematics(
         wrist_x = wrist_sign * wrist_radius
         if r_squared < 1e-12:
             continue
-        c1 = (wrist_x * p05[0] - D4 * p05[1]) / r_squared
-        s1 = (wrist_x * p05[1] + D4 * p05[0]) / r_squared
+        c1 = (wrist_x * p05[0] - d4 * p05[1]) / r_squared
+        s1 = (wrist_x * p05[1] + d4 * p05[0]) / r_squared
         q1 = math.atan2(s1, c1)
         r01 = _matmul3(_rz(q1), _rx(math.pi / 2.0))
-        v = (p05[0], p05[1], p05[2] - D1)
+        v = (p05[0], p05[1], p05[2] - d1)
         w = (
             sum(r01[row][0] * v[row] for row in range(3)),
             sum(r01[row][1] * v[row] for row in range(3)),
@@ -243,15 +292,15 @@ def inverse_kinematics(
             p45_56 = _matmul3(_matmul3(_rz(q5), _rx(-math.pi / 2.0)), _rz(q6))
             q_matrix = _matmul3(_matmul3(m, _transpose3(p45_56)), _rx(-math.pi / 2.0))
             q234 = math.atan2(q_matrix[1][0], q_matrix[0][0])
-            x = w[0] - D5 * math.sin(q234)
-            y = w[1] + D5 * math.cos(q234)
-            c3 = (x * x + y * y - A2 * A2 - A3 * A3) / (2.0 * A2 * A3)
+            x = w[0] - d5 * math.sin(q234)
+            y = w[1] + d5 * math.cos(q234)
+            c3 = (x * x + y * y - a2 * a2 - a3 * a3) / (2.0 * a2 * a3)
             if c3 < -1.0 - 1e-7 or c3 > 1.0 + 1e-7:
                 continue
             c3 = max(-1.0, min(1.0, c3))
             for elbow_sign in (1.0, -1.0):
                 q3 = elbow_sign * math.acos(c3)
-                q2 = math.atan2(y, x) - math.atan2(A3 * math.sin(q3), A2 + A3 * math.cos(q3))
+                q2 = math.atan2(y, x) - math.atan2(a3 * math.sin(q3), a2 + a3 * math.cos(q3))
                 q4 = q234 - q2 - q3
                 raw = (q1, q2, q3, q4, q5, q6)
                 fitted: list[float] = []

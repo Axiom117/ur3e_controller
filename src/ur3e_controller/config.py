@@ -7,6 +7,7 @@ from typing import Any, Literal, Mapping
 import yaml
 
 from .errors import ConfigurationError
+from .kinematics import DhParameters, UR3E_DH
 from .units import Joints, joints
 
 Limits = tuple[tuple[float, float], ...]
@@ -37,6 +38,7 @@ class Config:
     command_timeout_s: float = 1.0
     disable_servos_on_stop: bool = False
     mock_realtime: bool = False
+    dh: DhParameters = UR3E_DH
     limits: MotionLimits = field(default_factory=lambda: MotionLimits(
         joint_min_rad=(-6.283185307179586,) * 6,
         joint_max_rad=(6.283185307179586,) * 6,
@@ -72,13 +74,33 @@ def _float(document: Mapping[str, Any], key: str, default: float, *, positive: b
     return result
 
 
-def _vector(document: Mapping[str, Any], key: str, count: int = 6) -> tuple[float, ...]:
+def _vector(
+    document: Mapping[str, Any],
+    key: str,
+    count: int = 6,
+    *,
+    label: str | None = None,
+) -> tuple[float, ...]:
+    name = label or key
     value = document.get(key)
     if not isinstance(value, list) or len(value) != count:
-        raise ConfigurationError(f"{key} must be a list of {count} numbers")
+        raise ConfigurationError(f"{name} must be a list of {count} numbers")
     if any(isinstance(item, bool) or not isinstance(item, (int, float)) for item in value):
-        raise ConfigurationError(f"{key} must contain only numbers")
+        raise ConfigurationError(f"{name} must contain only numbers")
     return tuple(float(item) for item in value)
+
+
+def _dh_parameters(document: Mapping[str, Any]) -> DhParameters:
+    raw_dh = _mapping(document.get("dh", {}), "dh")
+    _fields(raw_dh, {"a", "d", "alpha"}, "dh")
+    values = {
+        key: _vector(raw_dh, key, label=f"dh.{key}") if key in raw_dh else getattr(UR3E_DH, key)
+        for key in ("a", "d", "alpha")
+    }
+    try:
+        return DhParameters(**values)
+    except ValueError as exc:
+        raise ConfigurationError(str(exc)) from exc
 
 
 def _xyz(document: Mapping[str, Any], key: str) -> tuple[float, float, float]:
@@ -94,7 +116,7 @@ def load_config(path: str | Path | None = None) -> Config:
     except (OSError, yaml.YAMLError) as exc:
         raise ConfigurationError(f"cannot read config: {exc}") from exc
     _fields(document, {"host", "backend", "state_publish_endpoint", "state_rate_hz",
-                       "command_timeout_s", "disable_servos_on_stop", "mock_realtime", "limits"}, "config")
+                       "command_timeout_s", "disable_servos_on_stop", "mock_realtime", "dh", "limits"}, "config")
     backend = document.get("backend", "mock")
     if backend not in ("mock", "rtde"):
         raise ConfigurationError("backend must be 'mock' or 'rtde'")
@@ -130,6 +152,7 @@ def load_config(path: str | Path | None = None) -> Config:
         command_timeout_s=_float(document, "command_timeout_s", 1.0),
         disable_servos_on_stop=bool(document.get("disable_servos_on_stop", False)),
         mock_realtime=bool(document.get("mock_realtime", False)),
+        dh=_dh_parameters(document),
         limits=limits,
     )
     if any(low >= high for low, high in config.limits.joint_bounds()):

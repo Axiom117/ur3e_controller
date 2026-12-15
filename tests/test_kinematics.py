@@ -1,8 +1,10 @@
 import math
+from dataclasses import replace
 
 import pytest
 
 from ur3e_controller.kinematics import (
+    UR3E_DH,
     forward_kinematics,
     interpolate_pose,
     inverse_kinematics,
@@ -52,3 +54,17 @@ def test_interpolate_pose_hits_midpoint_and_endpoints() -> None:
     midpoint = interpolate_pose(start, end, 0.5)
     expected_xyz = tuple((a + b) / 2 for a, b in zip(start[:3], end[:3]))
     assert midpoint[:3] == pytest.approx(expected_xyz, abs=1e-9)
+
+
+def test_custom_dh_parameters_round_trip_and_validation() -> None:
+    custom = replace(UR3E_DH, d=(0.16, 0.0, 0.0, 0.14, 0.09, 0.1))
+    joints = (0.2, -1.1, 0.4, -0.8, 0.6, 0.3)
+    pose = forward_kinematics(joints, dh=custom)
+    assert pose[:3] != pytest.approx(forward_kinematics(joints)[:3], abs=1e-3)
+    solved = inverse_kinematics(pose, seed=joints, dh=custom)
+    assert _angle_distance(solved, joints) < 1e-6
+    assert forward_kinematics(solved, dh=custom) == pytest.approx(pose, abs=1e-6)
+    with pytest.raises(ValueError, match="alpha"):
+        replace(UR3E_DH, alpha=(0.0,) * 6)
+    with pytest.raises(ValueError, match=r"a\[0\]"):
+        replace(UR3E_DH, a=(0.01, -0.24365, -0.21325, 0.0, 0.0, 0.0))

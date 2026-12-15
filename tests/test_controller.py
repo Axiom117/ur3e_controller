@@ -8,7 +8,7 @@ import pytest
 from ur3e_controller.config import Config
 from ur3e_controller.core.controller import Ur3eController
 from ur3e_controller.errors import HardwareError
-from ur3e_controller.kinematics import forward_kinematics
+from ur3e_controller.kinematics import UR3E_DH, forward_kinematics
 from ur3e_controller.core.script import JointStep, MotionScript, ServoStep, TcpStep
 
 
@@ -90,3 +90,17 @@ def test_mock_realtime_interpolates_and_stops_mid_motion() -> None:
             forward_kinematics(stopped_snapshot.joints_rad)[0],
             abs_tol=1e-6,
         )
+
+
+def test_mock_backend_uses_configured_dh_parameters() -> None:
+    dh = replace(UR3E_DH, d=(0.16, 0.0, 0.0, 0.13105, 0.08535, 0.0921))
+    config = replace(Config(), dh=dh)
+    joints = (0.2, -1.1, 0.4, -0.8, 0.6, 0.3)
+    with Ur3eController(config) as controller:
+        controller.run_script(MotionScript((
+            ServoStep(True),
+            JointStep(joints, 0.5, 1.0),
+        )))
+        snapshot = controller.snapshot()
+    assert snapshot.tcp_pose_mm == pytest.approx(forward_kinematics(joints, dh=dh), abs=1e-6)
+    assert snapshot.tcp_pose_mm[:3] != pytest.approx(forward_kinematics(joints)[:3], abs=1e-3)

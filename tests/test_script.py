@@ -8,6 +8,7 @@ from ur3e_controller.core.controller import Ur3eController
 from ur3e_controller.errors import ConfigurationError, SafetyError
 from ur3e_controller.core.script import JointStep, MotionScript, TcpStep, load_script
 from ur3e_controller.core.validation import validate_script
+from ur3e_controller.kinematics import UR3E_DH
 
 
 EXAMPLE = Path(__file__).parents[1] / "scripts" / "dry_run.example.yaml"
@@ -49,3 +50,23 @@ def test_unknown_script_fields_are_rejected(tmp_path: Path) -> None:
 
 def test_default_configuration_does_not_open_a_publisher() -> None:
     assert load_config().state_publish_endpoint is None
+
+
+def test_config_loads_dh_parameters_and_rejects_invalid_structure(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        "dh:\n"
+        "  a: [0.0, -0.25, -0.21, 0.0, 0.0, 0.0]\n"
+        "  d: [0.16, 0.0, 0.0, 0.13, 0.09, 0.1]\n"
+        "  alpha: [1.5707963267948966, 0.0, 0.0, 1.5707963267948966, -1.5707963267948966, 0.0]\n",
+        encoding="utf-8",
+    )
+    config = load_config(path)
+    assert config.dh.a == (0.0, -0.25, -0.21, 0.0, 0.0, 0.0)
+    assert config.dh.d == (0.16, 0.0, 0.0, 0.13, 0.09, 0.1)
+    assert config.dh.alpha == UR3E_DH.alpha
+
+    bad = tmp_path / "bad.yaml"
+    bad.write_text("dh:\n  alpha: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]\n", encoding="utf-8")
+    with pytest.raises(ConfigurationError, match="alpha"):
+        load_config(bad)

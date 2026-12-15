@@ -57,15 +57,6 @@ VIEWER_HTML = r"""<!doctype html>
 (() => {
   "use strict";
 
-  const D1 = 0.15185, D4 = 0.13105, D5 = 0.08535, D6 = 0.0921;
-  const A2 = -0.24355, A3 = -0.21325;
-  // Keep these constants aligned with src/ur3e_controller/kinematics/ur3e.py.
-  const DH = {
-    a: [0, A2, A3, 0, 0, 0],
-    d: [D1, 0, 0, D4, D5, D6],
-    alpha: [Math.PI / 2, 0, 0, Math.PI / 2, -Math.PI / 2, 0],
-  };
-
   const canvas = document.getElementById("stage");
   const ctx = canvas.getContext("2d");
   const glCanvas = document.getElementById("model-stage");
@@ -109,25 +100,12 @@ VIEWER_HTML = r"""<!doctype html>
     return out;
   }
 
-  function dhTransform(theta, d, a, alpha) {
-    const ct = Math.cos(theta), st = Math.sin(theta);
-    const ca = Math.cos(alpha), sa = Math.sin(alpha);
-    return [
-      [ct, -st * ca, st * sa, a * ct],
-      [st, ct * ca, -ct * sa, a * st],
-      [0, sa, ca, d],
-      [0, 0, 0, 1],
-    ];
-  }
-
-  function forwardKinematics(q) {
-    let t = identity();
-    const points = [{ p: [0, 0, 0], rotation: t }];
-    for (let i = 0; i < 6; i += 1) {
-      t = matmul(t, dhTransform(q[i], DH.d[i], DH.a[i], DH.alpha[i]));
-      points.push({ p: [t[0][3], t[1][3], t[2][3]], rotation: t });
-    }
-    return points;
+  function framesToPoints(frames) {
+    if (!Array.isArray(frames) || frames.length < 7) return null;
+    return frames.map((matrix) => ({
+      p: [matrix[0][3], matrix[1][3], matrix[2][3]],
+      rotation: matrix,
+    }));
   }
 
   function add(a, b) { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]; }
@@ -612,7 +590,7 @@ VIEWER_HTML = r"""<!doctype html>
     ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
     drawGrid(cam);
     if (latest) {
-      const points = forwardKinematics(latest.joints_rad);
+      const points = latest.points;
       drawTrail(cam);
       if (cadModel && cadModel.ready) {
         drawTcpAxes(cam, points);
@@ -627,8 +605,7 @@ VIEWER_HTML = r"""<!doctype html>
 
   function updateHud() {
     if (!latest) return;
-    const points = forwardKinematics(latest.joints_rad);
-    const tcp = points[6].p;
+    const tcp = latest.points[6].p;
     ui.seq.textContent = String(latest.seq);
     ui.device.textContent = String(latest.device_id);
     ui.tcp.textContent = [tcp[0] * 1000, tcp[1] * 1000, tcp[2] * 1000]
@@ -645,11 +622,12 @@ VIEWER_HTML = r"""<!doctype html>
   }
 
   function handleState(data, now) {
-    latest = data;
+    const points = framesToPoints(data.frames);
+    if (!points) throw new Error("state frame is missing kinematics points");
+    latest = { ...data, points };
     lastMessageAt = now;
     frameCount += 1;
-    const tcpPoints = forwardKinematics(data.joints_rad);
-    const tcp = tcpPoints[6].p;
+    const tcp = points[6].p;
     if (!trail.length || Math.hypot(
       trail[trail.length - 1][0] - tcp[0],
       trail[trail.length - 1][1] - tcp[1],

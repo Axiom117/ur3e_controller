@@ -13,11 +13,16 @@ into the macOS kernel process.
   and TCP state stay consistent.
 - Whole-script validation before connecting: joint/Cartesian envelopes, speed,
   acceleration, finite values and strict script/config fields.
+- Configurable UR3e DH table under `dh:` (`a`, `d`, `alpha` in metres and
+  radians) used by forward/inverse kinematics; the example config holds the
+  standard UR3e values, and the link-twist/default-zero structure required by
+  the analytic IK is validated when loading the config.
 - Periodic UR3e `ManipulatorState` publication over ZeroMQ.
 - Read-only browser 3D viewer (`ur3e view`) consuming the existing ZMQ state
-  stream over SSE and rendering the UR3e with the same DH parameters. The
-  default view uses simple geometry; an optional CAD model made of per-link STL
-  meshes can be loaded with `--model-dir`.
+  stream over SSE. The server computes the seven link frames with the shared
+  `kinematics` model and configured `dh:` table, so the page has no DH or FK
+  logic of its own. The default view uses simple geometry; an optional CAD model
+  made of per-link STL meshes can be loaded with `--model-dir`.
 - RTDE adapter skeleton for `ur_rtde`, isolated behind a backend protocol.
 
 Not yet implemented: HAL TCP `:6002`, trajectory queue/override, continuous
