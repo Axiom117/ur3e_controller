@@ -114,9 +114,10 @@ with:
 uv run ur3e view --endpoint tcp://127.0.0.1:5561 --http-port 8080 --model-dir models/ur3e
 ```
 
-The STL files and local `manifest.yaml` are git-ignored; only the example
-manifest is tracked. If the model does not appear, the viewer falls back to the
-simple geometry and logs the load failure in the browser console.
+The STL files are tracked in git; the local `manifest.yaml` stays git-ignored,
+and only the example manifest is tracked alongside it. If the model does not
+appear, the viewer falls back to the simple geometry and logs the load failure
+in the browser console.
 
 The `--config ... run-script` command also publishes state on `tcp://0.0.0.0:5561`;
 `view` serves the browser 3D viewer at `http://127.0.0.1:8080` and subscribes to

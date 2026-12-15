@@ -10,7 +10,7 @@ from ..units import Joints, PoseMm, joints
 # Standard UR3e DH parameters (metres, radians).
 _DH_A = (0.0, -0.24365, -0.21325, 0.0, 0.0, 0.0)
 _DH_D = (0.15185, 0.0, 0.0, 0.13105, 0.08535, 0.0921)
-_DH_ALPHA = (0.0, 0.0, 0.0, math.pi / 2.0, -math.pi / 2.0, 0.0)
+_DH_ALPHA = (math.pi / 2.0, 0.0, 0.0, math.pi / 2.0, -math.pi / 2.0, 0.0)
 
 D1 = _DH_D[0]
 D4 = _DH_D[3]

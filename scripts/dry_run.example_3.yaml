@@ -1,0 +1,12 @@
+# Module-private experiment input, not an M-REx L0 document.
+# Joint targets are radians. Cartesian targets are mm + rotation-vector radians.
+steps:
+  - action: set_servo
+    enabled: true
+  - action: move_joints
+    target: [0, 0, 0, 0, 0, 0]
+    speed: 0.5
+    acceleration: 1.0
+    dwell_s: 2
+  - action: set_servo
+    enabled: false

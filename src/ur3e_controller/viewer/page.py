@@ -58,12 +58,12 @@ VIEWER_HTML = r"""<!doctype html>
   "use strict";
 
   const D1 = 0.15185, D4 = 0.13105, D5 = 0.08535, D6 = 0.0921;
-  const A2 = -0.24365, A3 = -0.21325;
+  const A2 = -0.24355, A3 = -0.21325;
   // Keep these constants aligned with src/ur3e_controller/kinematics/ur3e.py.
   const DH = {
     a: [0, A2, A3, 0, 0, 0],
     d: [D1, 0, 0, D4, D5, D6],
-    alpha: [0, 0, 0, Math.PI / 2, -Math.PI / 2, 0],
+    alpha: [Math.PI / 2, 0, 0, Math.PI / 2, -Math.PI / 2, 0],
   };
 
   const canvas = document.getElementById("stage");

@@ -4,7 +4,7 @@ steps:
   - action: set_servo
     enabled: true
   - action: move_joints
-    target: [0, 0, 0, 0, 0, 0]
+    target: [0, -1.5707963267948966, 0, -1.5707963267948966, 0, 0]
     speed: 0.5
     acceleration: 1.0
     dwell_s: 2
