@@ -1,0 +1,309 @@
+"""Pure-Python UR3e forward/inverse kinematics using the standard UR DH table."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+
+from ..units import Joints, PoseMm, joints
+
+# Standard UR3e DH parameters (metres, radians).
+_DH_A = (0.0, -0.24365, -0.21325, 0.0, 0.0, 0.0)
+_DH_D = (0.15185, 0.0, 0.0, 0.13105, 0.08535, 0.0921)
+_DH_ALPHA = (0.0, 0.0, 0.0, math.pi / 2.0, -math.pi / 2.0, 0.0)
+
+D1 = _DH_D[0]
+D4 = _DH_D[3]
+D5 = _DH_D[4]
+D6 = _DH_D[5]
+A2 = _DH_A[1]
+A3 = _DH_A[2]
+
+Matrix = list[list[float]]
+Vector = tuple[float, float, float]
+
+_EPS = 1e-9
+
+
+def _check_values(values: Sequence[float], count: int, label: str) -> tuple[float, ...]:
+    if len(values) != count:
+        raise ValueError(f"{label} must contain exactly {count} values")
+    result = tuple(float(value) for value in values)
+    if any(not math.isfinite(value) for value in result):
+        raise ValueError(f"{label} contains a non-finite value")
+    return result
+
+
+def _check_six(values: Sequence[float], label: str) -> tuple[float, ...]:
+    return _check_values(values, 6, label)
+
+
+def _matmul(left: Matrix, right: Matrix) -> Matrix:
+    return [
+        [sum(left[row][k] * right[k][col] for k in range(len(right))) for col in range(len(right[0]))]
+        for row in range(len(left))
+    ]
+
+
+def _transpose(matrix: Matrix) -> Matrix:
+    return [[matrix[row][col] for row in range(len(matrix))] for col in range(len(matrix[0]))]
+
+
+def _identity() -> Matrix:
+    return [[1.0 if row == col else 0.0 for col in range(4)] for row in range(4)]
+
+
+def _dh_transform(theta: float, d: float, a: float, alpha: float) -> Matrix:
+    ct, st = math.cos(theta), math.sin(theta)
+    ca, sa = math.cos(alpha), math.sin(alpha)
+    return [
+        [ct, -st * ca, st * sa, a * ct],
+        [st, ct * ca, -ct * sa, a * st],
+        [0.0, sa, ca, d],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
+
+
+def _rz(angle: float) -> Matrix:
+    c, s = math.cos(angle), math.sin(angle)
+    return [[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]]
+
+
+def _rx(angle: float) -> Matrix:
+    c, s = math.cos(angle), math.sin(angle)
+    return [[1.0, 0.0, 0.0], [0.0, c, -s], [0.0, s, c]]
+
+
+def _matmul3(left: Matrix, right: Matrix) -> Matrix:
+    return [
+        [sum(left[row][k] * right[k][col] for k in range(3)) for col in range(3)]
+        for row in range(3)
+    ]
+
+
+def _transpose3(matrix: Matrix) -> Matrix:
+    return [[matrix[row][col] for row in range(3)] for col in range(3)]
+
+
+def _rotation_vector_to_matrix(vector: Sequence[float]) -> Matrix:
+    x, y, z = _check_values(vector, 3, "rotation vector")
+    angle = math.sqrt(x * x + y * y + z * z)
+    if angle < 1e-12:
+        return [[1.0, -z, y], [z, 1.0, -x], [-y, x, 1.0]]
+    kx, ky, kz = x / angle, y / angle, z / angle
+    c, s = math.cos(angle), math.sin(angle)
+    c1 = 1.0 - c
+    return [
+        [kx * kx * c1 + c, kx * ky * c1 - kz * s, kx * kz * c1 + ky * s],
+        [ky * kx * c1 + kz * s, ky * ky * c1 + c, ky * kz * c1 - kx * s],
+        [kz * kx * c1 - ky * s, kz * ky * c1 + kx * s, kz * kz * c1 + c],
+    ]
+
+
+def _rotation_matrix_to_vector(rotation: Matrix) -> Vector:
+    """Convert a rotation matrix to an axis-angle vector without pi singularities."""
+    r = rotation
+    trace = r[0][0] + r[1][1] + r[2][2]
+    if trace > 0.0:
+        s = math.sqrt(trace + 1.0) * 2.0
+        qw = 0.25 * s
+        qx = (r[2][1] - r[1][2]) / s
+        qy = (r[0][2] - r[2][0]) / s
+        qz = (r[1][0] - r[0][1]) / s
+    elif r[0][0] > r[1][1] and r[0][0] > r[2][2]:
+        s = math.sqrt(1.0 + r[0][0] - r[1][1] - r[2][2]) * 2.0
+        qw = (r[2][1] - r[1][2]) / s
+        qx = 0.25 * s
+        qy = (r[0][1] + r[1][0]) / s
+        qz = (r[0][2] + r[2][0]) / s
+    elif r[1][1] > r[2][2]:
+        s = math.sqrt(1.0 + r[1][1] - r[0][0] - r[2][2]) * 2.0
+        qw = (r[0][2] - r[2][0]) / s
+        qx = (r[0][1] + r[1][0]) / s
+        qy = 0.25 * s
+        qz = (r[1][2] + r[2][1]) / s
+    else:
+        s = math.sqrt(1.0 + r[2][2] - r[0][0] - r[1][1]) * 2.0
+        qw = (r[1][0] - r[0][1]) / s
+        qx = (r[0][2] + r[2][0]) / s
+        qy = (r[1][2] + r[2][1]) / s
+        qz = 0.25 * s
+    if qw < 0.0:
+        qw, qx, qy, qz = -qw, -qx, -qy, -qz
+    vector_norm = math.sqrt(qx * qx + qy * qy + qz * qz)
+    if vector_norm < 1e-12:
+        return (0.0, 0.0, 0.0)
+    angle = 2.0 * math.atan2(vector_norm, qw)
+    scale = angle / vector_norm
+    return (qx * scale, qy * scale, qz * scale)
+
+
+def _forward_matrix(q: Sequence[float]) -> Matrix:
+    transform = _identity()
+    for theta, d, a, alpha in zip(q, _DH_D, _DH_A, _DH_ALPHA):
+        transform = _matmul(transform, _dh_transform(theta, d, a, alpha))
+    return transform
+
+
+def forward_kinematics(joint_positions: Sequence[float]) -> PoseMm:
+    """Return UR3e TCP pose in mm + rotation-vector radians."""
+    q = _check_six(joint_positions, "joints")
+    transform = _forward_matrix(q)
+    rotation = [[transform[row][col] for col in range(3)] for row in range(3)]
+    rx, ry, rz = _rotation_matrix_to_vector(rotation)
+    return (
+        transform[0][3] * 1000.0,
+        transform[1][3] * 1000.0,
+        transform[2][3] * 1000.0,
+        rx,
+        ry,
+        rz,
+    )
+
+
+def _wrap(angle: float) -> float:
+    return math.atan2(math.sin(angle), math.cos(angle))
+
+
+def _fit_to_limits(
+    value: float,
+    seed: float,
+    bounds: tuple[float, float] | None,
+) -> float | None:
+    if bounds is None:
+        return _wrap(value)
+    low, high = bounds
+    base = _wrap(value)
+    center = round((seed - base) / (2.0 * math.pi))
+    candidates = []
+    for shift in (center - 1, center, center + 1):
+        candidate = base + shift * 2.0 * math.pi
+        if low - 1e-12 <= candidate <= high + 1e-12:
+            candidates.append(candidate)
+    if not candidates:
+        return None
+    return min(candidates, key=lambda candidate: abs(candidate - seed))
+
+
+def inverse_kinematics(
+    pose_mm: Sequence[float],
+    *,
+    seed: Sequence[float] | None = None,
+    joint_limits: Sequence[tuple[float, float]] | None = None,
+) -> Joints:
+    """Solve UR3e IK analytically and return the solution nearest ``seed``.
+
+    ``pose_mm`` uses the public mm + rotation-vector radians convention. A
+    ``ValueError`` is raised when the pose is unreachable within the optional
+    per-joint limits.
+    """
+    pose = _check_six(pose_mm, "pose")
+    current = _check_six(seed, "seed") if seed is not None else (0.0,) * 6
+    bounds = None
+    if joint_limits is not None:
+        if len(joint_limits) != 6:
+            raise ValueError("joint_limits must contain exactly six (low, high) pairs")
+        bounds = tuple((float(low), float(high)) for low, high in joint_limits)
+
+    p = [pose[0] / 1000.0, pose[1] / 1000.0, pose[2] / 1000.0]
+    rotation = _rotation_vector_to_matrix(pose[3:6])
+    z6 = [rotation[row][2] for row in range(3)]
+    p05 = [p[row] - D6 * z6[row] for row in range(3)]
+    r_squared = p05[0] * p05[0] + p05[1] * p05[1]
+    discriminant = r_squared - D4 * D4
+    if discriminant < -1e-7:
+        raise ValueError("target pose is outside the UR3e workspace")
+
+    wrist_radius = math.sqrt(max(0.0, discriminant))
+    candidates: list[tuple[float, float, float, float, float, float]] = []
+    for wrist_sign in (1.0, -1.0):
+        wrist_x = wrist_sign * wrist_radius
+        if r_squared < 1e-12:
+            continue
+        c1 = (wrist_x * p05[0] - D4 * p05[1]) / r_squared
+        s1 = (wrist_x * p05[1] + D4 * p05[0]) / r_squared
+        q1 = math.atan2(s1, c1)
+        r01 = _matmul3(_rz(q1), _rx(math.pi / 2.0))
+        v = (p05[0], p05[1], p05[2] - D1)
+        w = (
+            sum(r01[row][0] * v[row] for row in range(3)),
+            sum(r01[row][1] * v[row] for row in range(3)),
+            sum(r01[row][2] * v[row] for row in range(3)),
+        )
+        m = _matmul3(_transpose3(r01), rotation)
+        c5 = max(-1.0, min(1.0, m[2][2]))
+        s5_magnitude = math.sqrt(max(0.0, 1.0 - c5 * c5))
+        for s5_sign in (1.0, -1.0):
+            s5 = s5_sign * s5_magnitude
+            q5 = math.atan2(s5, c5)
+            if abs(s5) < 1e-7:
+                q6 = 0.0
+            else:
+                q6 = math.atan2(-m[2][1] / s5, m[2][0] / s5)
+            p45_56 = _matmul3(_matmul3(_rz(q5), _rx(-math.pi / 2.0)), _rz(q6))
+            q_matrix = _matmul3(_matmul3(m, _transpose3(p45_56)), _rx(-math.pi / 2.0))
+            q234 = math.atan2(q_matrix[1][0], q_matrix[0][0])
+            x = w[0] - D5 * math.sin(q234)
+            y = w[1] + D5 * math.cos(q234)
+            c3 = (x * x + y * y - A2 * A2 - A3 * A3) / (2.0 * A2 * A3)
+            if c3 < -1.0 - 1e-7 or c3 > 1.0 + 1e-7:
+                continue
+            c3 = max(-1.0, min(1.0, c3))
+            for elbow_sign in (1.0, -1.0):
+                q3 = elbow_sign * math.acos(c3)
+                q2 = math.atan2(y, x) - math.atan2(A3 * math.sin(q3), A2 + A3 * math.cos(q3))
+                q4 = q234 - q2 - q3
+                raw = (q1, q2, q3, q4, q5, q6)
+                fitted: list[float] = []
+                for index, value in enumerate(raw):
+                    fitted_value = _fit_to_limits(
+                        value,
+                        current[index],
+                        bounds[index] if bounds is not None else None,
+                    )
+                    if fitted_value is None:
+                        break
+                    fitted.append(fitted_value)
+                if len(fitted) == 6:
+                    candidates.append((
+                        fitted[0], fitted[1], fitted[2], fitted[3], fitted[4], fitted[5]
+                    ))
+
+    if not candidates:
+        raise ValueError("target pose is unreachable within the joint limits")
+    best = min(
+        candidates,
+        key=lambda candidate: sum(
+            math.atan2(
+                math.sin(candidate[index] - current[index]),
+                math.cos(candidate[index] - current[index]),
+            )
+            ** 2
+            for index in range(6)
+        ),
+    )
+    return joints(best)
+
+
+def interpolate_pose(start: Sequence[float], end: Sequence[float], fraction: float) -> PoseMm:
+    """Linearly interpolate translation and geodesically interpolate rotation."""
+    start_pose = _check_six(start, "start pose")
+    end_pose = _check_six(end, "end pose")
+    if not math.isfinite(fraction):
+        raise ValueError("fraction must be finite")
+    t = min(1.0, max(0.0, float(fraction)))
+    if t <= 0.0:
+        return tuple(start_pose)  # type: ignore[return-value]
+    if t >= 1.0:
+        return tuple(end_pose)  # type: ignore[return-value]
+    position = tuple(start_pose[index] + (end_pose[index] - start_pose[index]) * t for index in range(3))
+    rotation_start = _rotation_vector_to_matrix(start_pose[3:6])
+    rotation_end = _rotation_vector_to_matrix(end_pose[3:6])
+    relative = _matmul3(rotation_end, _transpose3(rotation_start))
+    delta = _rotation_matrix_to_vector(relative)
+    rotated = _matmul3(
+        _rotation_vector_to_matrix(tuple(component * t for component in delta)),
+        rotation_start,
+    )
+    rx, ry, rz = _rotation_matrix_to_vector(rotated)
+    return (position[0], position[1], position[2], rx, ry, rz)

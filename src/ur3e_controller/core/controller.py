@@ -6,12 +6,12 @@ from collections.abc import Callable
 
 from mrex_contracts import HealthStatus, ManipulatorState
 
-from .backend import BackendFactory, RobotBackend, RobotSnapshot, snapshot_to_frame
-from .config import Config
-from .errors import HardwareError, Ur3eError
+from ..backends.base import BackendFactory, RobotBackend, RobotSnapshot, snapshot_to_frame
+from ..config import Config
+from ..errors import HardwareError, Ur3eError
 from .safety import SafetyGate
 from .script import JointStep, MotionScript, ServoStep, TcpStep
-from .state_mirror import LatestFramePublisher, StateMirror
+from ..state.mirror import LatestFramePublisher, StateMirror
 
 
 class Ur3eController:
@@ -23,10 +23,10 @@ class Ur3eController:
         if backend_factory is not None:
             self._factory = backend_factory
         elif config.backend == "rtde":
-            from .rtde_backend import create_backend
+            from ..backends.rtde import create_backend
             self._factory = create_backend
         else:
-            from .mock_backend import create_backend
+            from ..backends.mock import create_backend
             self._factory = create_backend
         self._backend: RobotBackend | None = None
         self._mirror: StateMirror | None = None

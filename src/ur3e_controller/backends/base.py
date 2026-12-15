@@ -6,8 +6,8 @@ from typing import Protocol, runtime_checkable
 from mrex_contracts import ManipulatorState, ManipulatorStateFlags
 from mrex_contracts.frames import DeviceId
 
-from .config import Config
-from .units import Joints, PoseMm, joints
+from ..config import Config
+from ..units import Joints, PoseMm, joints
 
 
 @dataclass(frozen=True, slots=True)

@@ -8,10 +8,16 @@ into the macOS kernel process.
 ## Current scope
 
 - YAML scripts: servo gating, joint PTP, Cartesian PTP, dwell.
-- Mock backend for development and dry runs; no hardware required.
+- Mock backend for development and dry runs; no hardware required, with
+  optional interruptible 10 ms real-time interpolation and UR3e FK/IK so joint
+  and TCP state stay consistent.
 - Whole-script validation before connecting: joint/Cartesian envelopes, speed,
   acceleration, finite values and strict script/config fields.
 - Periodic UR3e `ManipulatorState` publication over ZeroMQ.
+- Read-only browser 3D viewer (`ur3e view`) consuming the existing ZMQ state
+  stream over SSE and rendering the UR3e with the same DH parameters. The
+  default view uses simple geometry; an optional CAD model made of per-link STL
+  meshes can be loaded with `--model-dir`.
 - RTDE adapter skeleton for `ur_rtde`, isolated behind a backend protocol.
 
 Not yet implemented: HAL TCP `:6002`, trajectory queue/override, continuous
@@ -30,8 +36,28 @@ procedure.
 | Joint speed / acceleration | rad/s, rad/s² | rad/s, rad/s² |
 | TCP speed / acceleration | mm/s, mm/s² | m/s, m/s² |
 
-Only `units.py` and `rtde_backend.py` convert units. Quaternion conventions are
+Only `units.py` and `backends/rtde.py` convert units. Quaternion conventions are
 not used here.
+
+## Package layout
+
+```text
+src/ur3e_controller/
+├── __init__.py          # public package exports
+├── cli.py               # ur3e CLI entry point
+├── config.py            # Config / MotionLimits / YAML loader
+├── errors.py            # error hierarchy
+├── units.py             # frozen mm/rad ↔ UR boundary types and helpers
+├── core/                # script, validation, safety, controller
+├── backends/            # RobotBackend protocol, mock, RTDE
+├── kinematics/          # UR3e FK / IK / pose interpolation
+├── state/               # ZMQ state mirror and publisher
+└── viewer/              # read-only browser 3D viewer (HTTP/SSE + page + model manifest)
+```
+
+Public symbols remain available from the package root
+(`from ur3e_controller import Ur3eController, ...`); subpackages group internal
+responsibilities by layer.
 
 ## macOS development
 
@@ -44,11 +70,66 @@ uv run mypy
 uv run ur3e validate-script scripts/dry_run.example.yaml
 uv run ur3e run-script scripts/dry_run.example.yaml
 uv run ur3e --config configs/ur3e.example.yaml run-script scripts/dry_run.example.yaml
+uv run ur3e view --endpoint tcp://127.0.0.1:5561 --http-port 8080
 ```
 
-The final command also publishes state on `tcp://0.0.0.0:5561`. Use a local copy
-of the example config and a free test port if another M-REx publisher owns 5561.
-The default config opens no network publisher.
+### Optional real UR3e CAD model
+
+The browser cannot read STEP directly, and animation requires each rigid link
+to be a separate mesh. Convert the downloaded UR3e STEP assembly into seven
+binary STL files, one per link, then place them under `models/ur3e/` together
+with `manifest.yaml` copied from `models/ur3e/manifest.example.yaml`.
+
+With Fusion 360, no mates are required: group the imported solids/components
+into the seven rigid links (`base`, `shoulder`, `upper_arm`, `forearm`,
+`wrist_1`, `wrist_2`, `wrist_3`). For each link, align the component's local
+origin with its distal DH frame (origin at the next joint center, +Z along that
+joint axis) by moving the bodies inside the activated component, then use
+`Save As Mesh` on that component (binary STL, one file). Component export uses
+the component's own origin; exporting the top-level assembly instead preserves
+the document origin and will make all links rotate around the wrong pivot.
+Fixed alignment offsets can be corrected with `translation_m` /
+`rotation_rpy_deg` in the manifest; multiple STL files may share the same
+`frame`.
+
+```text
+models/ur3e/
+├── manifest.yaml
+├── base.stl
+├── shoulder.stl
+├── upper_arm.stl
+├── forearm.stl
+├── wrist_1.stl
+├── wrist_2.stl
+└── wrist_3.stl
+```
+
+The sample manifest maps links to the existing FK frames `0..6`, sets
+`scale: 0.001` when STL coordinates are in millimetres, and exposes
+`translation_m` / `rotation_rpy_deg` per link for alignment. The viewer renders
+the meshes with WebGL and keeps the simple DH geometry as a fallback. Start it
+with:
+
+```bash
+uv run ur3e view --endpoint tcp://127.0.0.1:5561 --http-port 8080 --model-dir models/ur3e
+```
+
+The STL files and local `manifest.yaml` are git-ignored; only the example
+manifest is tracked. If the model does not appear, the viewer falls back to the
+simple geometry and logs the load failure in the browser console.
+
+The `--config ... run-script` command also publishes state on `tcp://0.0.0.0:5561`;
+`view` serves the browser 3D viewer at `http://127.0.0.1:8080` and subscribes to
+that stream.
+Use a local copy of the example config and a free test port if another M-REx
+publisher owns 5561. The default config opens no network publisher.
+
+For a visible mock animation, set `mock_realtime: true` in a local copy of the
+config before running the script, then start `ur3e view` in a second terminal
+while the script is running. With `mock_realtime: false` (the default) steps
+complete immediately and only the final states are published. The viewer is a
+read-only consumer; it never sends motion commands and does not participate in
+the safety gate.
 
 ## Windows execution station
 

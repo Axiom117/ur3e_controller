@@ -6,8 +6,8 @@ from typing import Any, Mapping, Sequence
 
 import yaml
 
-from .errors import ConfigurationError
-from .units import Joints, PoseMm
+from ..errors import ConfigurationError
+from ..units import Joints, PoseMm
 
 
 @dataclass(frozen=True, slots=True)

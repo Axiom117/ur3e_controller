@@ -5,8 +5,8 @@ from mrex_contracts import ManipulatorState, ManipulatorStateFlags
 from mrex_contracts.frames import DeviceId
 
 from ur3e_controller.config import Config
-from ur3e_controller.controller import Ur3eController
-from ur3e_controller.state_mirror import STATE_TOPIC, STATE_TOPIC_SIZE, STATE_WIRE_SIZE
+from ur3e_controller.core.controller import Ur3eController
+from ur3e_controller.state.mirror import STATE_TOPIC, STATE_TOPIC_SIZE, STATE_WIRE_SIZE
 
 def test_state_mirror_delivers_exact_64_byte_latest_frames() -> None:
     context = zmq.Context()

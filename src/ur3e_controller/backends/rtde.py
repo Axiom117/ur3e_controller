@@ -3,10 +3,10 @@ from __future__ import annotations
 import threading
 from typing import Any
 
-from .backend import RobotBackend, RobotSnapshot
-from .config import Config
-from .errors import HardwareError
-from .units import Joints, PoseMm, joints, pose_from_ur, pose_to_ur
+from .base import RobotBackend, RobotSnapshot
+from ..config import Config
+from ..errors import HardwareError
+from ..units import Joints, PoseMm, joints, pose_from_ur, pose_to_ur
 
 
 class RtdeRobot:

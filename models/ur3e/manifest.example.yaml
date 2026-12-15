@@ -1,0 +1,48 @@
+# Copy this file to manifest.yaml and place per-link binary STL files next to it.
+# STEP must be split into the 7 rigid links and exported in the DH frame noted
+# below (or compensate with translation_m / rotation_rpy_deg).
+name: UR3e CAD
+scale: 0.001  # STL coordinates are commonly in mm; use 1.0 if already in metres.
+links:
+  - name: base
+    file: base.stl
+    frame: 0
+    translation_m: [0.0, 0.0, 0.0]
+    rotation_rpy_deg: [0.0, 0.0, 0.0]
+    color: "#6e7681"
+  - name: shoulder
+    file: shoulder.stl
+    frame: 1
+    translation_m: [0.0, 0.0, 0.0]
+    rotation_rpy_deg: [0.0, 0.0, 0.0]
+    color: "#58a6ff"
+  - name: upper_arm
+    file: upper_arm.stl
+    frame: 2
+    translation_m: [0.0, 0.0, 0.0]
+    rotation_rpy_deg: [0.0, 0.0, 0.0]
+    color: "#d2a8ff"
+  - name: forearm
+    file: forearm.stl
+    frame: 3
+    translation_m: [0.0, 0.0, 0.0]
+    rotation_rpy_deg: [0.0, 0.0, 0.0]
+    color: "#3fb950"
+  - name: wrist_1
+    file: wrist_1.stl
+    frame: 4
+    translation_m: [0.0, 0.0, 0.0]
+    rotation_rpy_deg: [0.0, 0.0, 0.0]
+    color: "#f0883e"
+  - name: wrist_2
+    file: wrist_2.stl
+    frame: 5
+    translation_m: [0.0, 0.0, 0.0]
+    rotation_rpy_deg: [0.0, 0.0, 0.0]
+    color: "#f85149"
+  - name: wrist_3
+    file: wrist_3.stl
+    frame: 6
+    translation_m: [0.0, 0.0, 0.0]
+    rotation_rpy_deg: [0.0, 0.0, 0.0]
+    color: "#8b949e"

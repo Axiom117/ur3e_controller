@@ -7,10 +7,10 @@ from collections.abc import Sequence
 from dataclasses import asdict
 
 from .config import load_config
-from .controller import Ur3eController
+from .core.controller import Ur3eController
 from .errors import Ur3eError
-from .script import load_script
-from .validation import validate_script
+from .core.script import load_script
+from .core.validation import validate_script
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -24,6 +24,12 @@ def _parser() -> argparse.ArgumentParser:
     validate = subparsers.add_parser("validate-script", help="validate a script without opening a connection")
     validate.add_argument("script")
     subparsers.add_parser("show-config", help="print the resolved configuration")
+    view = subparsers.add_parser("view", help="serve a browser 3D viewer for the ZMQ state stream")
+    view.add_argument("--endpoint", default="tcp://127.0.0.1:5561",
+                      help="ZMQ state publisher endpoint to subscribe to")
+    view.add_argument("--http-host", default="127.0.0.1", help="HTTP bind host for the viewer")
+    view.add_argument("--http-port", type=int, default=8080, help="HTTP bind port for the viewer")
+    view.add_argument("--model-dir", help="directory with manifest.yaml and per-link STL meshes")
     return parser
 
 
@@ -34,6 +40,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "show-config":
             print(json.dumps(asdict(config), indent=2))
             return 0
+        if args.command == "view":
+            from .viewer import serve_viewer
+            return serve_viewer(
+                endpoint=args.endpoint,
+                host=args.http_host,
+                port=args.http_port,
+                model_dir=args.model_dir,
+            )
         script = load_script(args.script)
         if args.command == "run-script" and args.dry_run:
             from dataclasses import replace

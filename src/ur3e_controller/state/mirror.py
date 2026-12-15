@@ -7,7 +7,7 @@ from typing import Protocol
 
 from mrex_contracts import ManipulatorState
 
-from .backend import RobotBackend, snapshot_to_frame
+from ..backends.base import RobotBackend, snapshot_to_frame
 
 
 class FramePublisher(Protocol):

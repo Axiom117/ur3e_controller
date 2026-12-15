@@ -4,10 +4,10 @@ from pathlib import Path
 import pytest
 
 from ur3e_controller.config import Config, load_config
-from ur3e_controller.controller import Ur3eController
+from ur3e_controller.core.controller import Ur3eController
 from ur3e_controller.errors import ConfigurationError, SafetyError
-from ur3e_controller.script import JointStep, MotionScript, TcpStep, load_script
-from ur3e_controller.validation import validate_script
+from ur3e_controller.core.script import JointStep, MotionScript, TcpStep, load_script
+from ur3e_controller.core.validation import validate_script
 
 
 EXAMPLE = Path(__file__).parents[1] / "scripts" / "dry_run.example.yaml"

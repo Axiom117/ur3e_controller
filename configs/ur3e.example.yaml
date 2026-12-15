@@ -6,7 +6,7 @@ state_publish_endpoint: "tcp://0.0.0.0:5561"
 state_rate_hz: 50
 command_timeout_s: 1.0
 disable_servos_on_stop: false # Do not remove holding torque automatically.
-mock_realtime: false
+mock_realtime: true
 
 limits:
   joint_min_rad: [-6.283185307179586, -6.283185307179586, -6.283185307179586,

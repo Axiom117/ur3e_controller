@@ -3,9 +3,9 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 
-from .config import MotionLimits
-from .errors import SafetyError
-from .units import Joints, PoseMm, joints
+from ..config import MotionLimits
+from ..errors import SafetyError
+from ..units import Joints, PoseMm, joints
 
 
 class SafetyGate:

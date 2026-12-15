@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from .config import Config
-from .errors import ConfigurationError, SafetyError
+from ..config import Config
+from ..errors import ConfigurationError, SafetyError
 from .safety import SafetyGate
 from .script import JointStep, MotionScript, ServoStep, TcpStep
 
