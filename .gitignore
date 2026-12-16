@@ -9,4 +9,3 @@ dist/
 artifacts/
 .env
 .DS_Store
-models/ur3e/manifest.yaml
