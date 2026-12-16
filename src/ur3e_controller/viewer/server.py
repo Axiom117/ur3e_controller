@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -11,9 +12,10 @@ from mrex_contracts import ManipulatorState, ManipulatorStateFlags
 
 from ..errors import ConfigurationError
 from ..kinematics import DhParameters, UR3E_DH, forward_frames
+from ..state.endpoints import connect_endpoint, preview_endpoint as derive_preview_endpoint
 from ..state.mirror import STATE_TOPIC, STATE_TOPIC_SIZE, STATE_WIRE_SIZE
 from .model import ModelConfig, load_model
-from .page import VIEWER_HTML
+from .page import render_viewer_html
 
 __all__ = [
     "StateHub",
@@ -34,30 +36,52 @@ def decode_state_message(message: bytes) -> ManipulatorState:
     return ManipulatorState.from_bytes(message[STATE_TOPIC_SIZE:])
 
 
-class StateHub:
-    """Thread-safe latest-frame holder with condition notifications for SSE clients."""
+PREVIEW_IDLE_TIMEOUT_S = 2.0
 
-    def __init__(self) -> None:
+
+class StateHub:
+    """Thread-safe latest-frame holder for live and dry-run preview streams."""
+
+    def __init__(self, preview_timeout_s: float = PREVIEW_IDLE_TIMEOUT_S) -> None:
         self._condition = threading.Condition()
-        self._frame: ManipulatorState | None = None
+        self._live: ManipulatorState | None = None
+        self._preview: ManipulatorState | None = None
+        self._preview_updated_at = 0.0
+        self._preview_timeout_s = preview_timeout_s
         self._version = 0
         self._closed = False
 
-    def publish(self, frame: ManipulatorState) -> None:
+    def publish(self, frame: ManipulatorState, *, channel: str = "live") -> None:
+        if channel not in ("live", "preview"):
+            raise ValueError(f"unknown state channel {channel!r}")
         with self._condition:
-            self._frame = frame
+            if channel == "live":
+                self._live = frame
+            else:
+                self._preview = frame
+                self._preview_updated_at = time.monotonic()
             self._version += 1
             self._condition.notify_all()
 
-    def latest(self) -> tuple[int, ManipulatorState | None]:
-        with self._condition:
-            return self._version, self._frame
+    def _preview_locked(self) -> ManipulatorState | None:
+        if self._preview is None:
+            return None
+        if time.monotonic() - self._preview_updated_at > self._preview_timeout_s:
+            return None
+        return self._preview
 
-    def wait_for_update(self, after_version: int, timeout: float) -> tuple[int, ManipulatorState | None]:
+    def latest(self, *, channel: str = "live") -> tuple[int, ManipulatorState | None]:
+        with self._condition:
+            frame = self._live if channel == "live" else self._preview_locked()
+            return self._version, frame
+
+    def wait_for_update(
+        self, after_version: int, timeout: float
+    ) -> tuple[int, ManipulatorState | None, ManipulatorState | None]:
         with self._condition:
             if self._version <= after_version and not self._closed:
                 self._condition.wait(timeout)
-            return self._version, self._frame
+            return self._version, self._live, self._preview_locked()
 
     def close(self) -> None:
         with self._condition:
@@ -66,14 +90,22 @@ class StateHub:
 
 
 class ZmqStateSubscriber:
-    """Subscribe to the existing ur3e ZMQ state stream and feed a StateHub."""
+    """Subscribe to a ur3e ZMQ state stream and feed a StateHub channel."""
 
-    def __init__(self, endpoint: str, hub: StateHub, topic: bytes = STATE_TOPIC) -> None:
+    def __init__(
+        self,
+        endpoint: str,
+        hub: StateHub,
+        topic: bytes = STATE_TOPIC,
+        *,
+        channel: str = "live",
+    ) -> None:
         import zmq
 
         self._zmq = zmq
         self._endpoint = endpoint
         self._hub = hub
+        self._channel = channel
         self._context = zmq.Context()
         self._socket = self._context.socket(zmq.SUB)
         self._socket.setsockopt(zmq.LINGER, 0)
@@ -102,7 +134,7 @@ class ZmqStateSubscriber:
                 frame = decode_state_message(message)
             except ValueError:
                 continue
-            self._hub.publish(frame)
+            self._hub.publish(frame, channel=self._channel)
 
     def stop(self) -> None:
         self._stop.set()
@@ -129,8 +161,16 @@ def _state_payload(
     }
 
 
-def _sse_frame(frame: ManipulatorState, dh: DhParameters = UR3E_DH) -> bytes:
-    data = json.dumps(_state_payload(frame, dh), separators=(",", ":"))
+def _sse_event(
+    live: ManipulatorState | None,
+    preview: ManipulatorState | None,
+    dh: DhParameters = UR3E_DH,
+) -> bytes:
+    payload = {
+        "live": _state_payload(live, dh) if live is not None else None,
+        "preview": _state_payload(preview, dh) if preview is not None else None,
+    }
+    data = json.dumps(payload, separators=(",", ":"))
     return f"data: {data}\n\n".encode("utf-8")
 
 
@@ -152,7 +192,16 @@ class _ViewerHandler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         server: ViewerHTTPServer = self.server  # type: ignore[assignment]
         if path in ("/", "/index.html"):
-            self._send_bytes(HTTPStatus.OK, "text/html; charset=utf-8", VIEWER_HTML.encode("utf-8"))
+            try:
+                html = render_viewer_html()
+            except ConfigurationError as exc:
+                self._send_bytes(
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                    "text/plain; charset=utf-8",
+                    f"viewer display config error: {exc}\n".encode("utf-8"),
+                )
+                return
+            self._send_bytes(HTTPStatus.OK, "text/html; charset=utf-8", html.encode("utf-8"))
             return
         if path == "/state":
             _, frame = server.hub.latest()
@@ -203,19 +252,22 @@ class _ViewerHandler(BaseHTTPRequestHandler):
         self.send_header("Connection", "close")
         self.end_headers()
         self.close_connection = True
-        last_version = -1
+        last_version = 0
+        last_preview_active = False
         try:
             while not server.closing:
-                version, frame = server.hub.wait_for_update(last_version, timeout=1.0)
-                if frame is None:
+                version, live, preview = server.hub.wait_for_update(last_version, timeout=1.0)
+                preview_active = preview is not None
+                if live is None and preview is None and not last_preview_active:
                     self.wfile.write(b": waiting for state\n\n")
                     self.wfile.flush()
                     continue
-                if version == last_version:
+                if version == last_version and preview_active == last_preview_active:
                     self.wfile.write(b": keepalive\n\n")
                 else:
-                    self.wfile.write(_sse_frame(frame, server.dh))
+                    self.wfile.write(_sse_event(live, preview, server.dh))
                     last_version = version
+                    last_preview_active = preview_active
                 self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError, OSError):
             return
@@ -252,23 +304,38 @@ def serve_viewer(
     port: int = 8080,
     model_dir: str | Path | None = None,
     dh: DhParameters = UR3E_DH,
+    preview_endpoint: str | None = None,
 ) -> int:
+    render_viewer_html()
     model = load_model(model_dir) if model_dir is not None else None
     hub = StateHub()
-    server = ViewerHTTPServer((host, port), hub, endpoint, model=model, dh=dh)
+    live_endpoint = connect_endpoint(endpoint)
+    preview_connect = (
+        connect_endpoint(preview_endpoint)
+        if preview_endpoint is not None
+        else derive_preview_endpoint(live_endpoint)
+    )
+    server = ViewerHTTPServer((host, port), hub, live_endpoint, model=model, dh=dh)
     try:
-        subscriber = ZmqStateSubscriber(endpoint, hub)
+        subscriber = ZmqStateSubscriber(live_endpoint, hub, channel="live")
+        preview_subscriber = ZmqStateSubscriber(preview_connect, hub, channel="preview")
     except Exception:
         server.server_close()
         raise
     display_host = "127.0.0.1" if host in ("0.0.0.0", "::") else host
     model_note = f", model={model.name}" if model is not None else ""
-    print(f"ur3e viewer: http://{display_host}:{server.server_address[1]}  (ZMQ {endpoint}{model_note})", flush=True)
+    print(
+        f"ur3e viewer: http://{display_host}:{server.server_address[1]}  "
+        f"(ZMQ {live_endpoint}, preview {preview_connect}{model_note})",
+        flush=True,
+    )
     subscriber.start()
+    preview_subscriber.start()
     try:
         server.serve_forever(poll_interval=0.2)
     finally:
         hub.close()
         subscriber.stop()
+        preview_subscriber.stop()
         server.server_close()
     return 0

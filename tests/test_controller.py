@@ -2,9 +2,11 @@ import math
 import threading
 import time
 from dataclasses import replace
+from functools import partial
 
 import pytest
 
+from ur3e_controller.backends.mock import create_backend
 from ur3e_controller.config import Config
 from ur3e_controller.core.controller import Ur3eController
 from ur3e_controller.errors import HardwareError
@@ -90,6 +92,15 @@ def test_mock_realtime_interpolates_and_stops_mid_motion() -> None:
             forward_kinematics(stopped_snapshot.joints_rad)[0],
             abs_tol=1e-6,
         )
+
+
+def test_mock_backend_starts_from_initial_joints() -> None:
+    initial = (0.4, -0.3, 0.2, -0.1, 0.5, -0.2)
+    factory = partial(create_backend, initial_joints=initial)
+    with Ur3eController(Config(), backend_factory=factory) as controller:
+        snapshot = controller.snapshot()
+    assert snapshot.joints_rad == initial
+    assert snapshot.tcp_pose_mm == pytest.approx(forward_kinematics(initial))
 
 
 def test_mock_backend_uses_configured_dh_parameters() -> None:

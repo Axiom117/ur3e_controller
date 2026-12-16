@@ -17,8 +17,11 @@ from ur3e_controller.viewer import (
     ViewerHTTPServer,
     ZmqStateSubscriber,
     decode_state_message,
+    load_display_config,
     load_model,
+    render_viewer_html,
 )
+from ur3e_controller.viewer.display import DISPLAY_CONFIG_PATH
 
 
 def _frame(seq: int = 7) -> ManipulatorState:
@@ -72,10 +75,13 @@ def test_viewer_server_serves_html_state_and_sse() -> None:
         assert len(payload["frames"]) == 7
         assert payload["servo_enabled"] and payload["moving"]
 
+        hub.publish(_frame(seq=8), channel="preview")
         with urllib.request.urlopen(base + "/events", timeout=3) as response:
             line = response.readline().decode("utf-8")
         assert line.startswith("data: ")
-        assert json.loads(line[6:])["seq"] == 7
+        event = json.loads(line[6:])
+        assert event["live"]["seq"] == 7
+        assert event["preview"]["seq"] == 8
     finally:
         server.shutdown()
         server.server_close()
@@ -121,6 +127,35 @@ def test_load_model_validates_manifest_and_paths(tmp_path) -> None:
     )
     with pytest.raises(ConfigurationError, match="not found"):
         load_model(bad_dir)
+
+
+def test_viewer_display_config_is_loaded_and_rendered(tmp_path) -> None:
+    defaults = load_display_config()
+    assert defaults["ghost"] == {"color": "#e7ecef", "alpha": 0.42}
+    assert defaults["arm"] == {
+        "link_colors": ["#6e7681", "#58a6ff", "#d2a8ff", "#3fb950", "#f0883e", "#f85149", "#8b949e"],
+    }
+    assert '"ghost":{"color":"#ffc729","alpha":0.42}' in render_viewer_html()
+
+    text = DISPLAY_CONFIG_PATH.read_text(encoding="utf-8")
+    custom_path = tmp_path / "display.yaml"
+    custom_path.write_text(
+        text.replace('color: "#ffc729"', 'color: "#00ff00"')
+        .replace("alpha: 0.42", "alpha: 0.25")
+        .replace('- "#6e7681"', '- "#112233"', 1),
+        encoding="utf-8",
+    )
+    custom = load_display_config(custom_path)
+    assert custom["ghost"] == {"color": "#00ff00", "alpha": 0.25}
+    assert custom["arm"]["link_colors"][0] == "#112233"
+    html = render_viewer_html(custom_path)
+    assert '"ghost":{"color":"#00ff00","alpha":0.25}' in html
+    assert '"link_colors":["#112233"' in html
+
+    invalid_path = tmp_path / "invalid.yaml"
+    invalid_path.write_text(text.replace("alpha: 0.42", "alpha: 1.5"), encoding="utf-8")
+    with pytest.raises(ConfigurationError, match="ghost.alpha"):
+        load_display_config(invalid_path)
 
 
 def test_viewer_server_serves_model_manifest_and_mesh(tmp_path) -> None:
@@ -218,3 +253,15 @@ def test_viewer_payload_frames_use_configured_kinematics() -> None:
         for matrix in forward_frames(frame.joint_positions, dh=dh)
     ]
     assert payload["frames"] == expected
+
+
+def test_state_hub_expires_idle_preview_channel() -> None:
+    hub = StateHub(preview_timeout_s=0.05)
+    hub.publish(_frame(seq=1))
+    hub.publish(_frame(seq=2), channel="preview")
+    _, live, preview = hub.wait_for_update(0, 0.1)
+    assert live is not None and live.seq == 1
+    assert preview is not None and preview.seq == 2
+    time.sleep(0.06)
+    _, expired = hub.latest(channel="preview")
+    assert expired is None

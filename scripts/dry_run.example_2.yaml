@@ -3,10 +3,10 @@
 steps:
   - action: set_servo
     enabled: true
-  - action: move_joints
-    target: [0, -1.5707963267948966, 0, -1.5707963267948966, 0, 0]
-    speed: 0.5
-    acceleration: 1.0
+  - action: move_tcp
+    target: [100, -200, 300, 0, 0, 0]
+    speed: 10
+    acceleration: 50.0
     dwell_s: 2
   - action: set_servo
     enabled: false

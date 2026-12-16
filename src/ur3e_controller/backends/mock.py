@@ -16,11 +16,11 @@ class MockRobot:
 
     _TICK_S = 0.01
 
-    def __init__(self, config: Config) -> None:
+    def __init__(self, config: Config, *, initial_joints: Joints | None = None) -> None:
         self._config = config
         self._dh = config.dh
         self._lock = threading.Lock()
-        self._joints: Joints = (0.0,) * 6
+        self._joints: Joints = joints(initial_joints) if initial_joints is not None else (0.0,) * 6
         self._pose: PoseMm = forward_kinematics(self._joints, dh=self._dh)
         self._enabled = False
         self._connected = False
@@ -190,5 +190,5 @@ class MockRobot:
             raise HardwareError(self.status_detail() if self._fault else "mock robot is not connected and enabled")
 
 
-def create_backend(config: Config) -> RobotBackend:
-    return MockRobot(config)
+def create_backend(config: Config, *, initial_joints: Joints | None = None) -> RobotBackend:
+    return MockRobot(config, initial_joints=initial_joints)

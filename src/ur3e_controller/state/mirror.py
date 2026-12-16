@@ -20,6 +20,35 @@ STATE_TOPIC_SIZE = 16
 STATE_WIRE_SIZE = STATE_TOPIC_SIZE + ManipulatorState.SIZE
 
 
+def read_latest_state(endpoint: str, *, timeout_s: float = 0.5) -> ManipulatorState | None:
+    """Read the latest frame from an existing state publisher, if one is active."""
+    if timeout_s <= 0:
+        raise ValueError("timeout must be positive")
+    import zmq
+
+    context = zmq.Context()
+    socket = context.socket(zmq.SUB)
+    try:
+        socket.setsockopt(zmq.LINGER, 0)
+        socket.setsockopt(zmq.CONFLATE, 1)
+        socket.setsockopt(zmq.RCVTIMEO, max(1, round(timeout_s * 1000)))
+        socket.setsockopt(zmq.SUBSCRIBE, STATE_TOPIC)
+        socket.connect(endpoint)
+        try:
+            message = socket.recv()
+        except zmq.Again:
+            return None
+    finally:
+        socket.close(linger=0)
+        context.term()
+    if len(message) != STATE_WIRE_SIZE:
+        return None
+    topic = bytes(message[:STATE_TOPIC_SIZE]).rstrip(b"\0")
+    if topic != STATE_TOPIC:
+        return None
+    return ManipulatorState.from_bytes(message[STATE_TOPIC_SIZE:])
+
+
 class LatestFramePublisher:
     """Publish one-part messages so CONFLATE can keep the complete latest frame."""
 

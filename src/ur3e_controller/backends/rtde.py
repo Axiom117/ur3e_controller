@@ -16,8 +16,9 @@ class RtdeRobot:
     are mm + rotation-vector radians; only this class converts translation to m.
     """
 
-    def __init__(self, config: Config) -> None:
+    def __init__(self, config: Config, *, read_only: bool = False) -> None:
         self.config = config
+        self._read_only = read_only
         self._control: Any = None
         self._receive: Any = None
         self._lock = threading.Lock()
@@ -25,16 +26,22 @@ class RtdeRobot:
 
     def connect(self) -> None:
         try:
-            import rtde_control
             import rtde_receive
+            if not self._read_only:
+                import rtde_control
         except ImportError as exc:
             raise HardwareError(
                 "RTDE backend requires the 'rtde' extra and ur_rtde binary wheels; "
                 "install with 'uv sync --extra rtde' on Windows"
             ) from exc
         try:
-            self._control = rtde_control.RTDEControlInterface(self.config.host)
-            self._receive = rtde_receive.RTDEReceiveInterface(self.config.host)
+            if self._read_only:
+                self._receive = rtde_receive.RTDEReceiveInterface(
+                    self.config.host, self.config.state_rate_hz
+                )
+            else:
+                self._control = rtde_control.RTDEControlInterface(self.config.host)
+                self._receive = rtde_receive.RTDEReceiveInterface(self.config.host)
             self._receive.getActualQ()
             self._receive.getActualTCPPose()
         except Exception as exc:
@@ -121,3 +128,7 @@ class RtdeRobot:
 
 def create_backend(config: Config) -> RobotBackend:
     return RtdeRobot(config)
+
+
+def create_read_only_backend(config: Config) -> RobotBackend:
+    return RtdeRobot(config, read_only=True)

@@ -1,4 +1,11 @@
-VIEWER_HTML = r"""<!doctype html>
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from .display import load_display_config
+
+_PAGE_TEMPLATE = r"""<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -26,7 +33,6 @@ VIEWER_HTML = r"""<!doctype html>
   .badge.move.on { background: #58a6ff; border-color: #58a6ff; }
   .badge.stop.on { background: #f85149; border-color: #f85149; color: #fff; }
   #joints { margin-top: 10px; padding-top: 8px; border-top: 1px solid #30363d; }
-  #help { bottom: 16px; left: 16px; font-size: 11px; color: #8b949e; }
   #status { top: 16px; right: 16px; font-size: 11px; display: flex; align-items: center; gap: 8px; }
   #dot { width: 8px; height: 8px; border-radius: 50%; background: #f85149; box-shadow: 0 0 8px currentColor; }
   #dot.live { background: #3fb950; }
@@ -52,12 +58,12 @@ VIEWER_HTML = r"""<!doctype html>
   <div id="joints"></div>
 </div>
 <div id="status" class="panel"><span id="dot"></span><span id="status-text">waiting for state stream</span></div>
-<div id="help" class="panel">拖拽旋转 · 滚轮缩放 · 双击复位</div>
-<div id="legend" class="panel">FK DH · <span id="model-label">UR3e</span> · 状态帧 <span>manipulator/ur3e</span></div>
+<div id="legend" class="panel">FK DH · <span id="model-label">UR3e</span> · 状态帧 <span>manipulator/ur3e</span> · 预览 <span>半透明=当前姿态 / 实色=DRY RUN</span></div>
 <script>
 (() => {
   "use strict";
 
+  const DISPLAY = __VIEWER_DISPLAY_CONFIG__;
   const canvas = document.getElementById("stage");
   const ctx = canvas.getContext("2d");
   const glCanvas = document.getElementById("model-stage");
@@ -77,8 +83,17 @@ VIEWER_HTML = r"""<!doctype html>
   let glState = null;
   let cadModel = null;
 
-  const camera = { yaw: -0.9, pitch: 0.45, distance: 1.45, target: [0, 0, 0.34] };
-  let latest = null;
+  const camera = {
+    yaw: DISPLAY.camera.yaw,
+    pitch: DISPLAY.camera.pitch,
+    distance: DISPLAY.camera.distance,
+    target: DISPLAY.camera.target.slice(),
+  };
+  const TRAIL_RGB = hexToRgb(DISPLAY.trail.color);
+  let latestLive = null;
+  let latestPreview = null;
+  let frozenLive = null;
+  let previewActive = false;
   let trail = [];
   let lastMessageAt = 0;
   let frameCount = 0;
@@ -183,38 +198,41 @@ VIEWER_HTML = r"""<!doctype html>
   }
 
   function drawGrid(cam) {
-    const extent = 0.55;
-    for (let value = -extent; value <= extent + 1e-9; value += 0.11) {
+    const cfg = DISPLAY.grid;
+    const extent = cfg.extent;
+    for (let value = -extent; value <= extent + 1e-9; value += cfg.step) {
       const major = Math.abs(value) < 1e-6;
-      const color = major ? "#30363d" : "#1c2128";
-      line3(cam, [-extent, value, 0], [extent, value, 0], color, major ? 1.5 : 1, 0.9);
-      line3(cam, [value, -extent, 0], [value, extent, 0], color, major ? 1.5 : 1, 0.9);
+      const color = major ? cfg.major_color : cfg.minor_color;
+      line3(cam, [-extent, value, 0], [extent, value, 0], color, major ? cfg.major_width : cfg.minor_width, cfg.alpha);
+      line3(cam, [value, -extent, 0], [value, extent, 0], color, major ? cfg.major_width : cfg.minor_width, cfg.alpha);
     }
   }
 
   function drawTcpAxes(cam, points) {
     const tcp = points[6];
     if (!tcp) return;
+    const cfg = DISPLAY.tcp_axes;
     const p = tcp.p, r = tcp.rotation;
     const axes = [
-      [r[0][0], r[1][0], r[2][0], "#f85149"],
-      [r[0][1], r[1][1], r[2][1], "#3fb950"],
-      [r[0][2], r[1][2], r[2][2], "#58a6ff"],
+      [r[0][0], r[1][0], r[2][0], cfg.x_color],
+      [r[0][1], r[1][1], r[2][1], cfg.y_color],
+      [r[0][2], r[1][2], r[2][2], cfg.z_color],
     ];
     for (const [x, y, z, color] of axes) {
-      line3(cam, p, add(p, [x * 0.09, y * 0.09, z * 0.09]), color, 3);
+      line3(cam, p, add(p, [x * cfg.length_m, y * cfg.length_m, z * cfg.length_m]), color, cfg.width);
     }
   }
 
   function drawWorldAxes(cam) {
-    const radius = 44;
-    const length = 28;
-    const originX = window.innerWidth - 64;
-    const originY = 112;
+    const cfg = DISPLAY.world_axes;
+    const radius = cfg.radius;
+    const length = cfg.length;
+    const originX = window.innerWidth - cfg.offset_x;
+    const originY = cfg.offset_y;
     const axes = [
-      { vector: [1, 0, 0], label: "X", color: "#f85149" },
-      { vector: [0, 1, 0], label: "Y", color: "#3fb950" },
-      { vector: [0, 0, 1], label: "Z", color: "#58a6ff" },
+      { vector: [1, 0, 0], label: "X", color: cfg.x_color },
+      { vector: [0, 1, 0], label: "Y", color: cfg.y_color },
+      { vector: [0, 0, 1], label: "Z", color: cfg.z_color },
     ];
     ctx.save();
     ctx.fillStyle = "rgba(22, 27, 34, 0.72)";
@@ -238,12 +256,16 @@ VIEWER_HTML = r"""<!doctype html>
     for (const axis of projected) {
       ctx.strokeStyle = axis.color;
       ctx.fillStyle = axis.color;
-      ctx.lineWidth = 2.5;
+      ctx.lineWidth = cfg.line_width;
       ctx.beginPath();
       ctx.moveTo(originX, originY);
       ctx.lineTo(originX + axis.dx * length, originY + axis.dy * length);
       ctx.stroke();
-      ctx.fillText(axis.label, originX + axis.dx * (length + 11), originY + axis.dy * (length + 11));
+      ctx.fillText(
+        axis.label,
+        originX + axis.dx * (length + cfg.label_offset),
+        originY + axis.dy * (length + cfg.label_offset),
+      );
     }
     ctx.fillStyle = "#e6edf3";
     ctx.beginPath();
@@ -254,6 +276,7 @@ VIEWER_HTML = r"""<!doctype html>
 
   function drawTrail(cam) {
     if (trail.length < 2) return;
+    const cfg = DISPLAY.trail;
     ctx.save();
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
@@ -261,9 +284,9 @@ VIEWER_HTML = r"""<!doctype html>
       const a = cam.project(trail[i - 1]);
       const b = cam.project(trail[i]);
       if (!a || !b) continue;
-      const alpha = 0.15 + 0.65 * (i / trail.length);
-      ctx.strokeStyle = `rgba(240, 136, 62, ${alpha})`;
-      ctx.lineWidth = 2;
+      const alpha = cfg.min_alpha + (cfg.max_alpha - cfg.min_alpha) * (i / trail.length);
+      ctx.strokeStyle = `rgba(${TRAIL_RGB[0]}, ${TRAIL_RGB[1]}, ${TRAIL_RGB[2]}, ${alpha})`;
+      ctx.lineWidth = cfg.width;
       ctx.beginPath();
       ctx.moveTo(a.x, a.y);
       ctx.lineTo(b.x, b.y);
@@ -425,10 +448,11 @@ VIEWER_HTML = r"""<!doctype html>
       varying vec3 vNormal;
       uniform vec3 uColor;
       uniform vec3 uLight;
+      uniform float uAlpha;
       void main() {
         vec3 n = normalize(vNormal);
         float light = 0.35 + 0.65 * abs(dot(n, uLight));
-        gl_FragColor = vec4(uColor * light, 1.0);
+        gl_FragColor = vec4(uColor * light, uAlpha);
       }`;
     try {
       const program = gl.createProgram();
@@ -448,6 +472,7 @@ VIEWER_HTML = r"""<!doctype html>
         uViewProj: gl.getUniformLocation(program, "uViewProj"),
         uColor: gl.getUniformLocation(program, "uColor"),
         uLight: gl.getUniformLocation(program, "uLight"),
+        uAlpha: gl.getUniformLocation(program, "uAlpha"),
       };
     } catch (error) {
       console.warn("WebGL initialization failed", error);
@@ -465,20 +490,32 @@ VIEWER_HTML = r"""<!doctype html>
     return { positionBuffer, normalBuffer, count: parsed.count };
   }
 
-  function parseColor(value, index) {
-    const palette = ["#6e7681", "#58a6ff", "#d2a8ff", "#3fb950", "#f0883e", "#f85149", "#8b949e"];
-    const hex = value || palette[index % palette.length];
-    const r = parseInt(hex.slice(1, 3), 16) / 255;
-    const g = parseInt(hex.slice(3, 5), 16) / 255;
-    const b = parseInt(hex.slice(5, 7), 16) / 255;
-    return [r, g, b];
+  function hexToRgb(hex) {
+    return [
+      parseInt(hex.slice(1, 3), 16),
+      parseInt(hex.slice(3, 5), 16),
+      parseInt(hex.slice(5, 7), 16),
+    ];
+  }
+
+  function parseHexColor(hex) {
+    const rgb = hexToRgb(hex);
+    return [rgb[0] / 255, rgb[1] / 255, rgb[2] / 255];
+  }
+
+  function configuredLinkColor(index) {
+    const color = DISPLAY.arm.link_colors[index];
+    if (!color) {
+      throw new Error(`display config is missing arm.link_colors[${index}]`);
+    }
+    return parseHexColor(color);
   }
 
   function setModelLoadFailed() {
     glState = null;
     cadModel = null;
     if (ui.modelLabel) {
-      ui.modelLabel.textContent = "模型加载失败";
+      ui.modelLabel.textContent = "Failed to load model";
       ui.modelLabel.classList.add("error");
     }
   }
@@ -498,7 +535,7 @@ VIEWER_HTML = r"""<!doctype html>
         links.push({
           frame: link.frame,
           local: linkLocalTransform(link, manifest.scale ?? 1),
-          color: parseColor(link.color, index),
+          color: configuredLinkColor(index),
           mesh: uploadMesh(state.gl, parsed),
         });
       }
@@ -511,8 +548,8 @@ VIEWER_HTML = r"""<!doctype html>
     }
   }
 
-  function drawModel(cam, points) {
-    if (!glState || !cadModel || !points) return;
+  function beginScene(cam) {
+    if (!glState || !cadModel) return;
     const state = glState;
     const gl = state.gl;
     gl.viewport(0, 0, glCanvas.width, glCanvas.height);
@@ -520,17 +557,29 @@ VIEWER_HTML = r"""<!doctype html>
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
     gl.disable(gl.CULL_FACE);
     gl.useProgram(state.program);
     const viewProjection = matmul(makeProjectionMatrix(cam), makeViewMatrix(cam));
     gl.uniformMatrix4fv(state.uViewProj, false, mat4ToColumns(viewProjection));
     const light = normalize([0.4, -0.6, 0.7]);
     gl.uniform3f(state.uLight, light[0], light[1], light[2]);
+  }
+
+  function drawModel(cam, points, options = {}) {
+    if (!glState || !cadModel || !points) return;
+    const state = glState;
+    const gl = state.gl;
+    const alpha = options.alpha ?? 1.0;
+    const colorOverride = options.color || null;
+    gl.uniform1f(state.uAlpha, alpha);
     for (const link of cadModel.links) {
       const frame = points[link.frame] || points[0];
       const modelMatrix = matmul(frame.rotation, link.local);
       gl.uniformMatrix4fv(state.uModel, false, mat4ToColumns(modelMatrix));
-      gl.uniform3f(state.uColor, link.color[0], link.color[1], link.color[2]);
+      const color = colorOverride || link.color;
+      gl.uniform3f(state.uColor, color[0], color[1], color[2]);
       gl.bindBuffer(gl.ARRAY_BUFFER, link.mesh.positionBuffer);
       gl.enableVertexAttribArray(state.aPosition);
       gl.vertexAttribPointer(state.aPosition, 3, gl.FLOAT, false, 0, 0);
@@ -541,63 +590,126 @@ VIEWER_HTML = r"""<!doctype html>
     }
   }
 
+  const GHOST_COLOR = parseHexColor(DISPLAY.ghost.color);
+  const GHOST_ALPHA = DISPLAY.ghost.alpha;
+
   function render(now) {
     const cam = makeCamera();
     ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
     drawGrid(cam);
-    if (latest) {
-      const points = latest.points;
+    beginScene(cam);
+    if (previewActive && latestPreview) {
+      drawModel(cam, latestPreview.points);
+      if (frozenLive) {
+        const gl = glState && glState.gl;
+        if (gl) {
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+          gl.depthMask(false);
+        }
+        drawModel(cam, frozenLive.points, { alpha: GHOST_ALPHA, color: GHOST_COLOR });
+        if (gl) {
+          gl.depthMask(true);
+          gl.disable(gl.BLEND);
+        }
+      }
       drawTrail(cam);
-      drawTcpAxes(cam, points);
-      drawModel(cam, points);
+      drawTcpAxes(cam, latestPreview.points);
+    } else if (latestLive) {
+      drawTrail(cam);
+      drawTcpAxes(cam, latestLive.points);
+      drawModel(cam, latestLive.points);
     }
     drawWorldAxes(cam);
     requestAnimationFrame(render);
   }
 
-  function updateHud() {
-    if (!latest) return;
-    const tcp = latest.points[6].p;
-    ui.seq.textContent = String(latest.seq);
-    ui.device.textContent = String(latest.device_id);
+  function updateHud(frame) {
+    if (!frame) return;
+    const tcp = frame.points[6].p;
+    ui.seq.textContent = String(frame.seq);
+    ui.device.textContent = String(frame.device_id);
     ui.tcp.textContent = [tcp[0] * 1000, tcp[1] * 1000, tcp[2] * 1000]
       .map((value) => value.toFixed(1)).join(", ");
-    ui.badgeServo.classList.toggle("on", Boolean(latest.servo_enabled));
-    ui.badgeMoving.classList.toggle("on", Boolean(latest.moving));
-    ui.badgeStop.classList.toggle("on", Boolean(latest.limit_or_estop));
+    ui.badgeServo.classList.toggle("on", Boolean(frame.servo_enabled));
+    ui.badgeMoving.classList.toggle("on", Boolean(frame.moving));
+    ui.badgeStop.classList.toggle("on", Boolean(frame.limit_or_estop));
 
-    const rows = latest.joints_rad.map((angle, index) => {
+    const rows = frame.joints_rad.map((angle, index) => {
       const degrees = (angle * 180) / Math.PI;
       return `<div class="row"><span class="label">J${index + 1}</span><span class="value">${angle.toFixed(3)} rad · ${degrees.toFixed(1)}°</span></div>`;
     });
     ui.joints.innerHTML = rows.join("");
   }
 
-  function handleState(data, now) {
+  function parseStateFrame(data) {
+    if (!data) return null;
     const points = framesToPoints(data.frames);
     if (!points) throw new Error("state frame is missing kinematics points");
-    latest = { ...data, points };
-    lastMessageAt = now;
-    frameCount += 1;
+    return { ...data, points };
+  }
+
+  function appendTrail(points) {
     const tcp = points[6].p;
     if (!trail.length || Math.hypot(
       trail[trail.length - 1][0] - tcp[0],
       trail[trail.length - 1][1] - tcp[1],
       trail[trail.length - 1][2] - tcp[2],
-    ) > 0.0007) {
+    ) > DISPLAY.trail.min_step_m) {
       trail.push(tcp.slice());
-      if (trail.length > 300) trail.shift();
+    if (trail.length > DISPLAY.trail.max_points) trail.shift();
     }
-    updateHud();
+  }
+
+  function handleState(data, now) {
+    const live = parseStateFrame(data.live);
+    const preview = parseStateFrame(data.preview);
+    if (!live && !preview) {
+      if (previewActive) {
+        previewActive = false;
+        latestPreview = null;
+        frozenLive = null;
+        trail = [];
+      }
+      return;
+    }
+    lastMessageAt = now;
+    frameCount += 1;
+
+    if (preview) {
+      if (!previewActive) {
+        previewActive = true;
+        frozenLive = live || latestLive;
+        trail = [];
+      }
+      latestPreview = preview;
+      appendTrail(preview.points);
+      updateHud(preview);
+    } else {
+      if (previewActive) {
+        previewActive = false;
+        latestPreview = null;
+        frozenLive = null;
+        trail = [];
+      }
+      if (live) appendTrail(live.points);
+    }
+    if (live) {
+      latestLive = live;
+      if (!preview) updateHud(live);
+    } else if (!preview) {
+      updateHud(latestLive);
+    }
   }
 
   function tickConnectionStatus(now) {
-    const live = latest && now - lastMessageAt < 2000;
+    const active = latestPreview || latestLive;
+    const live = active && now - lastMessageAt < 2000;
     ui.dot.classList.toggle("live", Boolean(live));
-    if (!latest) {
+    if (!active) {
       ui.statusText.textContent = "waiting for state stream";
     } else if (live) {
-      ui.statusText.textContent = "live";
+      ui.statusText.textContent = previewActive ? "dry-run preview" : "live";
     } else {
       ui.statusText.textContent = "stream idle";
     }
@@ -639,8 +751,11 @@ VIEWER_HTML = r"""<!doctype html>
     const dx = event.clientX - pointer.x;
     const dy = event.clientY - pointer.y;
     pointer = { x: event.clientX, y: event.clientY };
-    camera.yaw -= dx * 0.006;
-    camera.pitch = Math.max(-1.35, Math.min(1.35, camera.pitch + dy * 0.006));
+    camera.yaw -= dx * DISPLAY.camera.yaw_sensitivity;
+    camera.pitch = Math.max(
+      -DISPLAY.camera.pitch_limit,
+      Math.min(DISPLAY.camera.pitch_limit, camera.pitch + dy * DISPLAY.camera.pitch_sensitivity),
+    );
   });
   const endDrag = (event) => {
     dragging = false;
@@ -653,12 +768,18 @@ VIEWER_HTML = r"""<!doctype html>
   canvas.addEventListener("pointercancel", endDrag);
   canvas.addEventListener("wheel", (event) => {
     event.preventDefault();
-    camera.distance = Math.max(0.55, Math.min(3.2, camera.distance * Math.exp(event.deltaY * 0.001)));
+    camera.distance = Math.max(
+      DISPLAY.camera.min_distance,
+      Math.min(
+        DISPLAY.camera.max_distance,
+        camera.distance * Math.exp(event.deltaY * DISPLAY.camera.wheel_sensitivity),
+      ),
+    );
   }, { passive: false });
   canvas.addEventListener("dblclick", () => {
-    camera.yaw = -0.9;
-    camera.pitch = 0.45;
-    camera.distance = 1.45;
+    camera.yaw = DISPLAY.camera.yaw;
+    camera.pitch = DISPLAY.camera.pitch;
+    camera.distance = DISPLAY.camera.distance;
   });
 
   setInterval(() => tickConnectionStatus(performance.now()), 500);
@@ -669,3 +790,10 @@ VIEWER_HTML = r"""<!doctype html>
 </body>
 </html>
 """
+
+
+def render_viewer_html(path: str | Path | None = None) -> str:
+    """Render the viewer page with the current display settings from configs/."""
+    config = load_display_config(path)
+    payload = json.dumps(config, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
+    return _PAGE_TEMPLATE.replace("__VIEWER_DISPLAY_CONFIG__", payload)

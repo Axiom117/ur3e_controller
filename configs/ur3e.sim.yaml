@@ -1,0 +1,30 @@
+# URSim PolyScope X 10.14.0 (UR3e) on this Mac.
+# macOS needs the loopback alias before the simulator is reachable:
+#   sudo ifconfig lo0 alias 127.0.0.10 up
+# Power on and unlock the arm in the simulator UI first.
+backend: rtde
+host: "127.0.0.10"
+state_publish_endpoint: "tcp://0.0.0.0:5561"
+state_rate_hz: 50
+command_timeout_s: 1.0
+disable_servos_on_stop: false
+mock_realtime: false
+
+# Standard UR3e DH parameters in metres and radians (zero theta offsets).
+dh:
+  a: [0.0, -0.24365, -0.21325, 0.0, 0.0, 0.0]
+  d: [0.15185, 0.0, 0.0, 0.13105, 0.08535, 0.0921]
+  alpha: [1.5707963267948966, 0.0, 0.0, 1.5707963267948966, -1.5707963267948966, 0.0]
+
+limits:
+  joint_min_rad: [-6.283185307179586, -6.283185307179586, -6.283185307179586,
+                  -6.283185307179586, -6.283185307179586, -6.283185307179586]
+  joint_max_rad: [6.283185307179586, 6.283185307179586, 6.283185307179586,
+                  6.283185307179586, 6.283185307179586, 6.283185307179586]
+  max_joint_speed_rad_s: 0.5
+  max_joint_acceleration_rad_s2: 1.0
+  cartesian_min_mm: [-500, -500, 50]
+  cartesian_max_mm: [500, 500, 700]
+  max_tcp_speed_mm_s: 100
+  max_tcp_acceleration_mm_s2: 250
+  max_rotation_rad: 6.283185307179586

@@ -8,4 +8,5 @@ build/
 dist/
 artifacts/
 .env
+configs/*.local.yaml
 .DS_Store

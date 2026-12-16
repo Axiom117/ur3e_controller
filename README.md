@@ -65,6 +65,8 @@ Public symbols remain available from the package root
 (`from ur3e_controller import Ur3eController, ...`); subpackages group internal
 responsibilities by layer.
 
+完整 CLI 命令、选项与常用命令速查见 [CLI.md](CLI.md)。
+
 ## macOS development
 
 Install [uv](https://docs.astral.sh/uv/) and Git, then:
@@ -78,6 +80,70 @@ uv run ur3e run-script scripts/dry_run.example.yaml
 uv run ur3e --config configs/ur3e.example.yaml run-script scripts/dry_run.example.yaml
 uv run ur3e view --endpoint tcp://127.0.0.1:5561 --http-port 8080
 ```
+
+### URSim simulator (macOS)
+
+URSim (PolyScope X) runs the controller in a VM and publishes the default
+UR3e simulator on `127.0.0.10` (a second named instance gets `127.0.0.11`,
+and so on). macOS only configures `127.0.0.1` on `lo0`, so add an alias before
+starting the simulator (it lasts until reboot):
+
+```bash
+sudo ifconfig lo0 alias 127.0.0.10 up
+```
+
+URSim's port forwarder binds the loopback address when the simulator starts;
+if the simulator was already running when the alias was added, restart the
+instance (Stop/Start in the Simulators window, or `ursim --start`).
+
+In the PolyScope X window press **Power On**, then **Unlock** to release the
+brakes. RTDE motion only works once the arm is active: `robot_mode` must be
+`7` (`RUNNING`) and `safety_mode` `1` (`NORMAL`). PolyScope X has no dashboard
+server on port 29999, so power and brake release stay manual in its UI.
+
+Install the RTDE extra on macOS too, then run the checked-in simulator config
+and smoke script (it stages at the simulator's initial pose and lifts 50 mm):
+
+```bash
+uv sync --extra dev --extra rtde
+uv run ur3e --config configs/ur3e.sim.yaml validate-script scripts/ursim.smoke.yaml
+uv run ur3e --config configs/ur3e.sim.yaml run-script scripts/ursim.smoke.yaml --yes
+```
+
+The config uses `host: "127.0.0.10"` and publishes state on
+`tcp://0.0.0.0:5561` for the viewer. `--dry-run` forces the mock backend with
+real-time motion (`mock_realtime: true`), syncs its start pose from any live
+monitor stream, and publishes the preview on the paired endpoint (port + 1,
+e.g. `5562`) so the viewer can render it alongside the live robot; it never
+contacts the simulator. `--yes` is required for any `backend: rtde` script.
+Keep local overrides in `configs/*.local.yaml`, which is git-ignored.
+
+### Continuous state mirror (digital twin)
+
+`ur3e monitor` keeps a read-only RTDE connection open and publishes state
+continuously, including while the arm is moved from the PolyScope/URSim UI:
+
+```bash
+uv run ur3e --config configs/ur3e.sim.yaml monitor
+# second terminal: read-only viewer
+uv run ur3e view --endpoint tcp://127.0.0.1:5561 --http-port 8080
+```
+
+`monitor` only creates `RTDEReceiveInterface` (no `RTDEControlInterface`, no
+motion commands) and stops on Ctrl+C. Its RTDE receive rate follows
+`state_rate_hz`. If `ur3e monitor` already owns `state_publish_endpoint`,
+`run-script` with the same config detects the busy endpoint and skips its own
+`StateMirror` (printing a notice), so the viewer stays on the monitor's stream;
+pass `--no-publish` to skip the local publisher explicitly.
+
+`--dry-run` can run while `monitor` is active. It reads the latest live frame
+from the monitor endpoint, starts the Mock backend from those joint positions,
+and publishes its own simulated stream on the paired preview endpoint
+(`state_publish_endpoint` port + 1). `ur3e view` subscribes to both streams:
+while a preview is active, the viewer keeps a frozen translucent single-color
+copy of the live arm at its current pose and animates the dry-run arm on top,
+so you can see the motion starting from the real robot pose. The preview
+disappears after the dry-run stream goes idle.
 
 ### Optional real UR3e CAD model
 
@@ -124,16 +190,28 @@ and only the example manifest is tracked alongside it. If the model cannot be
 loaded, the viewer shows a model load failure state and logs the error in the
 browser console.
 
-The `--config ... run-script` command also publishes state on `tcp://0.0.0.0:5561`;
-`view` serves the browser 3D viewer at `http://127.0.0.1:8080` and subscribes to
-that stream.
-Use a local copy of the example config and a free test port if another M-REx
-publisher owns 5561. The default config opens no network publisher.
+Viewer display parameters (per-link arm colors, dry-run ghost color/alpha,
+trail, grid, axes, and camera defaults) live in
+`src/ur3e_controller/viewer/configs/display.yaml` (the per-link colors there are
+the sole color source for viewer meshes; `manifest.yaml` colors are ignored by
+the viewer). The page is rendered from that YAML on every browser request, so
+editing the file and refreshing the page applies the new display settings
+without restarting `ur3e view`.
 
-For a visible mock animation, set `mock_realtime: true` in a local copy of the
-config before running the script, then start `ur3e view` in a second terminal
-while the script is running. With `mock_realtime: false` (the default) steps
-complete immediately and only the final states are published. The viewer is a
+The `--config ... run-script` command also publishes state on `tcp://0.0.0.0:5561`;
+`ur3e monitor` keeps that stream up continuously, and `view` serves the browser
+3D viewer at `http://127.0.0.1:8080`, subscribing to both that stream and the
+paired preview stream on port + 1 (`5562` by default, override with
+`--preview-endpoint`). Use a local copy of the example config and a free test
+port if another M-REx publisher owns 5561. The default config opens no network
+publisher.
+
+For a visible mock animation, `--dry-run` already forces `mock_realtime: true`
+and publishes on the preview endpoint, then start `ur3e view` in a second
+terminal while the script is running. Without `--dry-run`, set
+`mock_realtime: true` in a local copy of the config; with `mock_realtime: false`
+(the default) steps complete immediately and only the final states are
+published. The viewer is a
 read-only consumer; it never sends motion commands and does not participate in
 the safety gate.
 
@@ -184,7 +262,8 @@ uv run ur3e --config configs/ur3e.local.yaml run-script scripts/experiment.local
 ```
 
 Without `--yes`, the CLI refuses `backend: rtde`. `--dry-run` overrides the
-backend to Mock and must be used for rehearsal.
+backend to a real-time Mock preview and must be used for rehearsal; it can run
+alongside `ur3e monitor` and starts from the monitored robot pose.
 
 ## Script format
 
@@ -220,8 +299,9 @@ One **80-byte single-part** ZMQ message:
 Subscribers set `ZMQ_SUBSCRIBE` to `manipulator/ur3e` and `ZMQ_CONFLATE=1`, then
 discard the 16-byte topic prefix before `ManipulatorState.from_bytes()`.
 Single-part framing is required: multipart topic+frame messages do not work
-with this conflate setup. Only the Windows robot state publisher should bind
-`:5561`; a second publisher on that port will conflict.
+with this conflate setup. Only one publisher may bind each endpoint: the live
+state publisher owns `:5561` (or configured endpoint), while dry-run previews
+publish on the paired port + 1 (e.g. `:5562`).
 
 ## M-REx integration boundary
 

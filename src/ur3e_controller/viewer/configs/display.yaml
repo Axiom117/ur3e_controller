@@ -1,0 +1,65 @@
+# Viewer display settings, read on every page render (refresh the browser after editing).
+arm:
+  # Per-link colors by CAD link order: base, shoulder, upper_arm, forearm,
+  # wrist_1, wrist_2, wrist_3. This is the only color source for viewer links;
+  # models/ur3e/manifest.yaml colors are not used by the viewer.
+  link_colors:
+    - "#6e7681"
+    - "#58a6ff"
+    - "#d2a8ff"
+    - "#3fb950"
+    - "#f0883e"
+    - "#f85149"
+    - "#8b949e"
+
+# Frozen live-pose overlay shown while a dry-run preview is active.
+ghost:
+  color: "#e7ecef"
+  alpha: 0.42
+
+trail:
+  color: "#f0883e"
+  max_points: 300
+  min_step_m: 0.0007
+  width: 2
+  min_alpha: 0.15
+  max_alpha: 0.8
+
+grid:
+  extent: 0.55
+  step: 0.11
+  major_color: "#30363d"
+  minor_color: "#1c2128"
+  major_width: 1.5
+  minor_width: 1
+  alpha: 0.9
+
+tcp_axes:
+  length_m: 0.09
+  width: 3
+  x_color: "#f85149"
+  y_color: "#3fb950"
+  z_color: "#58a6ff"
+
+world_axes:
+  radius: 44
+  length: 28
+  offset_x: 64
+  offset_y: 112
+  line_width: 2.5
+  label_offset: 11
+  x_color: "#f85149"
+  y_color: "#3fb950"
+  z_color: "#58a6ff"
+
+camera:
+  yaw: -0.9
+  pitch: 0.45
+  distance: 1.45
+  target: [0, 0, 0.34]
+  min_distance: 0.55
+  max_distance: 3.2
+  yaw_sensitivity: 0.006
+  pitch_sensitivity: 0.006
+  pitch_limit: 1.35
+  wheel_sensitivity: 0.001

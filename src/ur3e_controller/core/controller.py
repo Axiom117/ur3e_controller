@@ -14,11 +14,26 @@ from .script import JointStep, MotionScript, ServoStep, TcpStep
 from ..state.mirror import LatestFramePublisher, StateMirror
 
 
+def _endpoint_in_use(exc: BaseException) -> bool:
+    try:
+        import zmq
+    except ImportError:
+        return False
+    return isinstance(exc, zmq.ZMQError) and exc.errno == zmq.EADDRINUSE
+
+
 class Ur3eController:
     """Standalone executor; construction never touches hardware or starts threads."""
 
-    def __init__(self, config: Config, *, backend_factory: BackendFactory | None = None) -> None:
+    def __init__(
+        self,
+        config: Config,
+        *,
+        backend_factory: BackendFactory | None = None,
+        allow_external_state_publisher: bool = True,
+    ) -> None:
         self.config = config
+        self._allow_external_state_publisher = allow_external_state_publisher
         self.safety = SafetyGate(config.limits)
         if backend_factory is not None:
             self._factory = backend_factory
@@ -30,6 +45,7 @@ class Ur3eController:
             self._factory = create_backend
         self._backend: RobotBackend | None = None
         self._mirror: StateMirror | None = None
+        self._external_state_publisher = False
         self._moving = False
         self._motion_lock = threading.Lock()
         self._stop_requested = threading.Event()
@@ -41,22 +57,39 @@ class Ur3eController:
         if self._backend is not None:
             raise HardwareError("controller is already started")
         backend = self._factory(self.config)
+        self._external_state_publisher = False
         try:
             backend.connect()
             self._backend = backend
             if self.config.state_publish_endpoint:
-                publisher = LatestFramePublisher(self.config.state_publish_endpoint)
                 try:
-                    self._mirror = StateMirror(backend, publisher, self.config.state_rate_hz)
-                    self._mirror.start()
-                except Exception:
-                    publisher.close()
-                    raise
+                    publisher = LatestFramePublisher(self.config.state_publish_endpoint)
+                except Exception as exc:
+                    if not _endpoint_in_use(exc):
+                        raise
+                    if not self._allow_external_state_publisher:
+                        raise HardwareError(
+                            f"state endpoint {self.config.state_publish_endpoint} is already in use; "
+                            "stop the external publisher (e.g. ur3e monitor) before running a dry run"
+                        ) from exc
+                    self._external_state_publisher = True
+                else:
+                    try:
+                        self._mirror = StateMirror(backend, publisher, self.config.state_rate_hz)
+                        self._mirror.start()
+                    except Exception:
+                        publisher.close()
+                        raise
         except Exception:
             backend.disconnect()
             self._backend = None
             self._mirror = None
+            self._external_state_publisher = False
             raise
+
+    @property
+    def uses_external_state_publisher(self) -> bool:
+        return self._external_state_publisher
 
     def run_script(self, script: MotionScript, *, on_step: Callable[[int, object], None] | None = None) -> None:
         with self._motion_lock:
@@ -164,6 +197,7 @@ class Ur3eController:
         with self._control_lock:
             backend, self._backend = self._backend, None
             mirror, self._mirror = self._mirror, None
+            self._external_state_publisher = False
         try:
             if mirror is not None:
                 mirror.stop()
