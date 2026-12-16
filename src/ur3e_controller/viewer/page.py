@@ -32,6 +32,7 @@ VIEWER_HTML = r"""<!doctype html>
   #dot.live { background: #3fb950; }
   #legend { bottom: 16px; right: 16px; font-size: 11px; color: #8b949e; }
   #legend span { color: #e6edf3; }
+  #legend span.error { color: #f85149; }
 </style>
 </head>
 <body>
@@ -189,53 +190,6 @@ VIEWER_HTML = r"""<!doctype html>
       line3(cam, [-extent, value, 0], [extent, value, 0], color, major ? 1.5 : 1, 0.9);
       line3(cam, [value, -extent, 0], [value, extent, 0], color, major ? 1.5 : 1, 0.9);
     }
-  }
-
-  function drawRobot(cam, points) {
-    const segments = [];
-    for (let i = 0; i < points.length - 1; i += 1) {
-      const a = points[i].p, b = points[i + 1].p;
-      const pa = cam.project(a), pb = cam.project(b);
-      if (!pa || !pb) continue;
-      segments.push({ pa, pb, depth: (pa.z + pb.z) / 2, index: i });
-    }
-    segments.sort((a, b) => b.depth - a.depth);
-
-    for (const segment of segments) {
-      const width = Math.max(5, Math.min(64, 0.048 * ((segment.pa.scale + segment.pb.scale) / 2)));
-      ctx.save();
-      ctx.lineCap = "round";
-      ctx.strokeStyle = "#161b22";
-      ctx.lineWidth = width + 6;
-      ctx.beginPath();
-      ctx.moveTo(segment.pa.x, segment.pa.y);
-      ctx.lineTo(segment.pb.x, segment.pb.y);
-      ctx.stroke();
-      ctx.strokeStyle = segment.index === 0 ? "#6e7681" : (segment.index === 6 ? "#f0883e" : "#58a6ff");
-      ctx.lineWidth = width;
-      ctx.beginPath();
-      ctx.moveTo(segment.pa.x, segment.pa.y);
-      ctx.lineTo(segment.pb.x, segment.pb.y);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    for (let i = 0; i < points.length; i += 1) {
-      const projected = cam.project(points[i].p);
-      if (!projected) continue;
-      const radius = Math.max(3, Math.min(18, 0.024 * projected.scale));
-      ctx.save();
-      ctx.fillStyle = i === 6 ? "#f0883e" : "#d2a8ff";
-      ctx.strokeStyle = "#161b22";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(projected.x, projected.y, radius, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    drawTcpAxes(cam, points);
   }
 
   function drawTcpAxes(cam, points) {
@@ -520,19 +474,22 @@ VIEWER_HTML = r"""<!doctype html>
     return [r, g, b];
   }
 
+  function setModelLoadFailed() {
+    glState = null;
+    cadModel = null;
+    if (ui.modelLabel) {
+      ui.modelLabel.textContent = "模型加载失败";
+      ui.modelLabel.classList.add("error");
+    }
+  }
+
   async function loadCadModel() {
-    let manifest;
     try {
       const response = await fetch("/model/manifest.json");
-      if (!response.ok) return;
-      manifest = await response.json();
-    } catch (error) {
-      console.warn("model manifest unavailable; using simple geometry", error);
-      return;
-    }
-    const state = initWebGL();
-    if (!state) return;
-    try {
+      if (!response.ok) throw new Error(`cannot load model manifest (${response.status})`);
+      const manifest = await response.json();
+      const state = initWebGL();
+      if (!state) throw new Error("WebGL is unavailable");
       const links = [];
       for (const [index, link] of manifest.links.entries()) {
         const response = await fetch(link.url);
@@ -546,17 +503,16 @@ VIEWER_HTML = r"""<!doctype html>
         });
       }
       glState = state;
-      cadModel = { name: manifest.name || "UR3e CAD", links, ready: true };
+      cadModel = { name: manifest.name || "UR3e CAD", links };
       if (ui.modelLabel) ui.modelLabel.textContent = cadModel.name;
     } catch (error) {
-      console.warn("model load failed; using simple geometry", error);
-      glState = null;
-      cadModel = null;
+      console.error("model load failed", error);
+      setModelLoadFailed();
     }
   }
 
   function drawModel(cam, points) {
-    if (!glState || !cadModel || !cadModel.ready || !points) return;
+    if (!glState || !cadModel || !points) return;
     const state = glState;
     const gl = state.gl;
     gl.viewport(0, 0, glCanvas.width, glCanvas.height);
@@ -592,11 +548,7 @@ VIEWER_HTML = r"""<!doctype html>
     if (latest) {
       const points = latest.points;
       drawTrail(cam);
-      if (cadModel && cadModel.ready) {
-        drawTcpAxes(cam, points);
-      } else {
-        drawRobot(cam, points);
-      }
+      drawTcpAxes(cam, points);
       drawModel(cam, points);
     }
     drawWorldAxes(cam);

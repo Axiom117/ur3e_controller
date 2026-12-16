@@ -21,8 +21,9 @@ into the macOS kernel process.
 - Read-only browser 3D viewer (`ur3e view`) consuming the existing ZMQ state
   stream over SSE. The server computes the seven link frames with the shared
   `kinematics` model and configured `dh:` table, so the page has no DH or FK
-  logic of its own. The default view uses simple geometry; an optional CAD model
-  made of per-link STL meshes can be loaded with `--model-dir`.
+  logic of its own. A CAD model made of per-link STL meshes can be loaded with
+  `--model-dir`; if it cannot be loaded the page shows a model load failure
+  state.
 - RTDE adapter skeleton for `ur_rtde`, isolated behind a backend protocol.
 
 Not yet implemented: HAL TCP `:6002`, trajectory queue/override, continuous
@@ -112,17 +113,16 @@ models/ur3e/
 The sample manifest maps links to the existing FK frames `0..6`, sets
 `scale: 0.001` when STL coordinates are in millimetres, and exposes
 `translation_m` / `rotation_rpy_deg` per link for alignment. The viewer renders
-the meshes with WebGL and keeps the simple DH geometry as a fallback. Start it
-with:
+the meshes with WebGL. Start it with:
 
 ```bash
 uv run ur3e view --endpoint tcp://127.0.0.1:5561 --http-port 8080 --model-dir models/ur3e
 ```
 
 The STL files are tracked in git; the local `manifest.yaml` stays git-ignored,
-and only the example manifest is tracked alongside it. If the model does not
-appear, the viewer falls back to the simple geometry and logs the load failure
-in the browser console.
+and only the example manifest is tracked alongside it. If the model cannot be
+loaded, the viewer shows a model load failure state and logs the error in the
+browser console.
 
 The `--config ... run-script` command also publishes state on `tcp://0.0.0.0:5561`;
 `view` serves the browser 3D viewer at `http://127.0.0.1:8080` and subscribes to
