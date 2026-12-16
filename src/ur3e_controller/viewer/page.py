@@ -48,6 +48,7 @@ _PAGE_TEMPLATE = r"""<!doctype html>
   <h1>UR3e VIEWER</h1>
   <div class="row"><span class="label">state seq</span><span class="value" id="seq">-</span></div>
   <div class="row"><span class="label">device id</span><span class="value" id="device">-</span></div>
+  <div class="row"><span class="label">TCP</span><span class="value" id="tcp-name">-</span></div>
   <div class="row"><span class="label">TCP mm</span><span class="value" id="tcp">-</span></div>
   <div class="row"><span class="label">frames</span><span class="value" id="fps">0.0 Hz</span></div>
   <div class="badges">
@@ -71,6 +72,7 @@ _PAGE_TEMPLATE = r"""<!doctype html>
     seq: document.getElementById("seq"),
     device: document.getElementById("device"),
     tcp: document.getElementById("tcp"),
+    tcpName: document.getElementById("tcp-name"),
     fps: document.getElementById("fps"),
     joints: document.getElementById("joints"),
     badgeServo: document.getElementById("badge-servo"),
@@ -208,8 +210,7 @@ _PAGE_TEMPLATE = r"""<!doctype html>
     }
   }
 
-  function drawTcpAxes(cam, points) {
-    const tcp = points[6];
+  function drawTcpAxes(cam, tcp) {
     if (!tcp) return;
     const cfg = DISPLAY.tcp_axes;
     const p = tcp.p, r = tcp.rotation;
@@ -614,10 +615,10 @@ _PAGE_TEMPLATE = r"""<!doctype html>
         }
       }
       drawTrail(cam);
-      drawTcpAxes(cam, latestPreview.points);
+      drawTcpAxes(cam, latestPreview.tcp);
     } else if (latestLive) {
       drawTrail(cam);
-      drawTcpAxes(cam, latestLive.points);
+      drawTcpAxes(cam, latestLive.tcp);
       drawModel(cam, latestLive.points);
     }
     drawWorldAxes(cam);
@@ -626,9 +627,10 @@ _PAGE_TEMPLATE = r"""<!doctype html>
 
   function updateHud(frame) {
     if (!frame) return;
-    const tcp = frame.points[6].p;
+    const tcp = frame.tcp.p;
     ui.seq.textContent = String(frame.seq);
     ui.device.textContent = String(frame.device_id);
+    ui.tcpName.textContent = frame.tcp_name || "Tool_flange";
     ui.tcp.textContent = [tcp[0] * 1000, tcp[1] * 1000, tcp[2] * 1000]
       .map((value) => value.toFixed(1)).join(", ");
     ui.badgeServo.classList.toggle("on", Boolean(frame.servo_enabled));
@@ -646,18 +648,22 @@ _PAGE_TEMPLATE = r"""<!doctype html>
     if (!data) return null;
     const points = framesToPoints(data.frames);
     if (!points) throw new Error("state frame is missing kinematics points");
-    return { ...data, points };
+    const tcpMatrix = Array.isArray(data.tcp) && data.tcp.length === 4
+      ? data.tcp
+      : points[6].rotation;
+    const tcp = { p: [tcpMatrix[0][3], tcpMatrix[1][3], tcpMatrix[2][3]], rotation: tcpMatrix };
+    return { ...data, points, tcp };
   }
 
-  function appendTrail(points) {
-    const tcp = points[6].p;
+  function appendTrail(tcp) {
+    const p = tcp.p;
     if (!trail.length || Math.hypot(
-      trail[trail.length - 1][0] - tcp[0],
-      trail[trail.length - 1][1] - tcp[1],
-      trail[trail.length - 1][2] - tcp[2],
+      trail[trail.length - 1][0] - p[0],
+      trail[trail.length - 1][1] - p[1],
+      trail[trail.length - 1][2] - p[2],
     ) > DISPLAY.trail.min_step_m) {
-      trail.push(tcp.slice());
-    if (trail.length > DISPLAY.trail.max_points) trail.shift();
+      trail.push(p.slice());
+      if (trail.length > DISPLAY.trail.max_points) trail.shift();
     }
   }
 
@@ -683,7 +689,7 @@ _PAGE_TEMPLATE = r"""<!doctype html>
         trail = [];
       }
       latestPreview = preview;
-      appendTrail(preview.points);
+      appendTrail(preview.tcp);
       updateHud(preview);
     } else {
       if (previewActive) {
@@ -692,7 +698,7 @@ _PAGE_TEMPLATE = r"""<!doctype html>
         frozenLive = null;
         trail = [];
       }
-      if (live) appendTrail(live.points);
+      if (live) appendTrail(live.tcp);
     }
     if (live) {
       latestLive = live;

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import threading
 from typing import Any
 
@@ -41,6 +42,17 @@ class RtdeRobot:
                 )
             else:
                 self._control = rtde_control.RTDEControlInterface(self.config.host)
+                tcp = self.config.tcp
+                tcp_offset = [
+                    tcp.offset_mm[0] / 1000.0,
+                    tcp.offset_mm[1] / 1000.0,
+                    tcp.offset_mm[2] / 1000.0,
+                    math.radians(tcp.rotation_deg[0]),
+                    math.radians(tcp.rotation_deg[1]),
+                    math.radians(tcp.rotation_deg[2]),
+                ]
+                if self._control.setTcp(tcp_offset) is False:
+                    raise HardwareError(f"UR3e rejected TCP offset '{tcp.name}'")
                 self._receive = rtde_receive.RTDEReceiveInterface(self.config.host)
             self._receive.getActualQ()
             self._receive.getActualTCPPose()

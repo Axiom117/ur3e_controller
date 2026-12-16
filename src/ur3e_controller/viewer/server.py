@@ -11,7 +11,7 @@ from urllib.parse import quote, unquote, urlparse
 from mrex_contracts import ManipulatorState, ManipulatorStateFlags
 
 from ..errors import ConfigurationError
-from ..kinematics import DhParameters, UR3E_DH, forward_frames
+from ..kinematics import DhParameters, TcpParameters, UR3E_DH, UR3E_TCP, forward_frames, forward_tcp_frame
 from ..state.endpoints import connect_endpoint, preview_endpoint as derive_preview_endpoint
 from ..state.mirror import STATE_TOPIC, STATE_TOPIC_SIZE, STATE_WIRE_SIZE
 from .model import ModelConfig, load_model
@@ -148,6 +148,7 @@ class ZmqStateSubscriber:
 def _state_payload(
     frame: ManipulatorState,
     dh: DhParameters = UR3E_DH,
+    tcp: TcpParameters = UR3E_TCP,
 ) -> dict[str, object]:
     return {
         "seq": frame.seq,
@@ -155,6 +156,8 @@ def _state_payload(
         "device_id": frame.device_id,
         "joints_rad": list(frame.joint_positions),
         "frames": forward_frames(frame.joint_positions, dh=dh),
+        "tcp": forward_tcp_frame(frame.joint_positions, dh=dh, tcp=tcp),
+        "tcp_name": tcp.name,
         "servo_enabled": bool(frame.state_flags & ManipulatorStateFlags.SERVO_ENABLED),
         "moving": bool(frame.state_flags & ManipulatorStateFlags.MOVING),
         "limit_or_estop": bool(frame.state_flags & ManipulatorStateFlags.LIMIT_OR_ESTOP),
@@ -165,10 +168,11 @@ def _sse_event(
     live: ManipulatorState | None,
     preview: ManipulatorState | None,
     dh: DhParameters = UR3E_DH,
+    tcp: TcpParameters = UR3E_TCP,
 ) -> bytes:
     payload = {
-        "live": _state_payload(live, dh) if live is not None else None,
-        "preview": _state_payload(preview, dh) if preview is not None else None,
+        "live": _state_payload(live, dh, tcp) if live is not None else None,
+        "preview": _state_payload(preview, dh, tcp) if preview is not None else None,
     }
     data = json.dumps(payload, separators=(",", ":"))
     return f"data: {data}\n\n".encode("utf-8")
@@ -208,7 +212,7 @@ class _ViewerHandler(BaseHTTPRequestHandler):
             if frame is None:
                 self._send_bytes(HTTPStatus.SERVICE_UNAVAILABLE, "application/json", b'{"detail":"no state yet"}\n')
                 return
-            body = json.dumps(_state_payload(frame, server.dh), separators=(",", ":")).encode("utf-8") + b"\n"
+            body = json.dumps(_state_payload(frame, server.dh, server.tcp), separators=(",", ":")).encode("utf-8") + b"\n"
             self._send_bytes(HTTPStatus.OK, "application/json", body)
             return
         if path == "/events":
@@ -265,7 +269,7 @@ class _ViewerHandler(BaseHTTPRequestHandler):
                 if version == last_version and preview_active == last_preview_active:
                     self.wfile.write(b": keepalive\n\n")
                 else:
-                    self.wfile.write(_sse_event(live, preview, server.dh))
+                    self.wfile.write(_sse_event(live, preview, server.dh, server.tcp))
                     last_version = version
                     last_preview_active = preview_active
                 self.wfile.flush()
@@ -284,11 +288,13 @@ class ViewerHTTPServer(ThreadingHTTPServer):
         endpoint: str,
         model: ModelConfig | None = None,
         dh: DhParameters = UR3E_DH,
+        tcp: TcpParameters = UR3E_TCP,
     ) -> None:
         self.hub = hub
         self.endpoint = endpoint
         self.model = model
         self.dh = dh
+        self.tcp = tcp
         self.closing = False
         super().__init__(address, _ViewerHandler)
 
@@ -304,6 +310,7 @@ def serve_viewer(
     port: int = 8080,
     model_dir: str | Path | None = None,
     dh: DhParameters = UR3E_DH,
+    tcp: TcpParameters = UR3E_TCP,
     preview_endpoint: str | None = None,
 ) -> int:
     render_viewer_html()
@@ -315,7 +322,7 @@ def serve_viewer(
         if preview_endpoint is not None
         else derive_preview_endpoint(live_endpoint)
     )
-    server = ViewerHTTPServer((host, port), hub, live_endpoint, model=model, dh=dh)
+    server = ViewerHTTPServer((host, port), hub, live_endpoint, model=model, dh=dh, tcp=tcp)
     try:
         subscriber = ZmqStateSubscriber(live_endpoint, hub, channel="live")
         preview_subscriber = ZmqStateSubscriber(preview_connect, hub, channel="preview")

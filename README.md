@@ -190,6 +190,14 @@ and only the example manifest is tracked alongside it. If the model cannot be
 loaded, the viewer shows a model load failure state and logs the error in the
 browser console.
 
+TCP definitions in the config (`tcp.name`, `tcp.offset_mm`, `tcp.rotation_deg`,
+using PolyScope's TCP Offset fields: millimetres and a rotation vector in
+degrees). `ur3e --config <config> view` applies this offset to DH frame 6, so the
+viewer's TCP axes, trail and HUD TCP position follow the configured TCP instead
+of the bare tool flange. `move_tcp` script targets are also expressed in this
+configured TCP frame: the mock backend applies the offset in forward/inverse
+kinematics, and the RTDE backend applies it with `setTcp` on connect.
+
 Viewer display parameters (per-link arm colors, dry-run ghost color/alpha,
 trail, grid, axes, and camera defaults) live in
 `src/ur3e_controller/viewer/configs/display.yaml` (the per-link colors there are
@@ -286,6 +294,10 @@ steps:
   - action: set_servo
     enabled: false
 ```
+
+`move_joints` accepts either `target` in radians or `target_deg` in degrees
+(exactly one). Joint speed/acceleration stay in rad/s and rad/s²; Cartesian
+targets stay in mm plus rotation-vector radians.
 
 ## State mirror wire format
 

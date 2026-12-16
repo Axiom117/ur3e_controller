@@ -198,7 +198,12 @@ uv run ur3e view [选项]
 | `--http-port` | `8080` | 查看器 HTTP 端口 |
 | `--model-dir` | 无 | 加载逐连杆 STL 模型目录（需含 `manifest.yaml`） |
 
-全局 `--config` 用于提供 DH 参数；不指定时使用内置标准 UR3e DH。
+全局 `--config` 用于提供 DH 参数与 TCP 定义；不指定时使用内置标准 UR3e DH
+和零偏移的 `Tool_flange` TCP。配置中的 `tcp.offset_mm` / `tcp.rotation_deg`
+对应 PolyScope TCP Offset 的 X/Y/Z（mm）与 RX/RY/RZ（旋转向量，度）。viewer
+会将 TCP 坐标轴、轨迹和 HUD 位置显示在法兰坐标（DH frame 6）按该偏移变换后的位置；
+`move_tcp` 的目标也是该 TCP 坐标系下的位姿（Mock 在正逆运动学中应用偏移，
+RTDE 在连接时通过 `setTcp` 将配置偏移设为当前 TCP）。
 
 常用示例：
 
@@ -307,7 +312,7 @@ uv run ur3e --config configs/ur3e.local.yaml run-script scripts/experiment.local
 
 脚本字段与单位见 [README.md](README.md) 的 “Script format” 与 `scripts/dry_run.example.yaml`：
 
-- 关节角：`rad`
+- 关节角：`move_joints` 可用 `target`（`rad`）或 `target_deg`（度），二者只能填一个
 - 笛卡尔位置：`mm`；旋转：旋转向量 `[rx, ry, rz]`，`rad`
 - 速度/加速度：关节 `rad/s`、`rad/s²`；TCP `mm/s`、`mm/s²`
 

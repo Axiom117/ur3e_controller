@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -84,16 +85,33 @@ def load_script(path: str | Path) -> MotionScript:
             steps.append(ServoStep(enabled=raw["enabled"]))
         elif action in ("move_joints", "move_tcp"):
             allowed = {"action", "target", "speed", "acceleration", "dwell_s"}
-            if set(raw) - allowed or "target" not in raw:
+            if action == "move_joints":
+                allowed.add("target_deg")
+            if set(raw) - allowed:
                 raise ConfigurationError(f"{label}: allowed fields are {sorted(allowed)}")
-            target = _numbers(raw["target"], f"{label} target")
+            if action == "move_joints":
+                if ("target" in raw) == ("target_deg" in raw):
+                    raise ConfigurationError(
+                        f"{label}: move_joints requires exactly one of target (rad) or target_deg (deg)"
+                    )
+                if "target_deg" in raw:
+                    target = tuple(
+                        math.radians(value)
+                        for value in _numbers(raw["target_deg"], f"{label} target_deg")
+                    )
+                else:
+                    target = tuple(_numbers(raw["target"], f"{label} target"))
+            else:
+                if "target" not in raw:
+                    raise ConfigurationError(f"{label}: allowed fields are {sorted(allowed)}")
+                target = tuple(_numbers(raw["target"], f"{label} target"))
             speed = _number(raw, "speed", 0.2 if action == "move_joints" else 20.0)
             acceleration = _number(raw, "acceleration", 0.5 if action == "move_joints" else 100.0)
             dwell = _dwell(raw)
             if action == "move_joints":
-                steps.append(JointStep(tuple(target), speed, acceleration, dwell))  # type: ignore[arg-type]
+                steps.append(JointStep(target, speed, acceleration, dwell))  # type: ignore[arg-type]
             else:
-                steps.append(TcpStep(tuple(target), speed, acceleration, dwell))  # type: ignore[arg-type]
+                steps.append(TcpStep(target, speed, acceleration, dwell))  # type: ignore[arg-type]
         else:
             raise ConfigurationError(f"{label}: unknown action {action!r}")
     return MotionScript(tuple(steps))

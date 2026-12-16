@@ -19,9 +19,10 @@ class MockRobot:
     def __init__(self, config: Config, *, initial_joints: Joints | None = None) -> None:
         self._config = config
         self._dh = config.dh
+        self._tcp = config.tcp
         self._lock = threading.Lock()
         self._joints: Joints = joints(initial_joints) if initial_joints is not None else (0.0,) * 6
-        self._pose: PoseMm = forward_kinematics(self._joints, dh=self._dh)
+        self._pose: PoseMm = forward_kinematics(self._joints, dh=self._dh, tcp=self._tcp)
         self._enabled = False
         self._connected = False
         self._stopped = False
@@ -61,7 +62,7 @@ class MockRobot:
             with self._lock:
                 self._require_ready()
                 self._joints = target_joints
-                self._pose = forward_kinematics(target_joints, dh=self._dh)
+                self._pose = forward_kinematics(target_joints, dh=self._dh, tcp=self._tcp)
             return
 
         self._set_moving(True)
@@ -74,7 +75,7 @@ class MockRobot:
                     start + (end - start) * fraction
                     for start, end in zip(start_joints, target_joints)
                 ))
-                pose = forward_kinematics(interpolated, dh=self._dh)
+                pose = forward_kinematics(interpolated, dh=self._dh, tcp=self._tcp)
                 with self._lock:
                     if self._abort.is_set():
                         raise self._abort_error_locked()
@@ -99,7 +100,7 @@ class MockRobot:
         duration = distance / speed_mm_s if distance > 0.0 else 0.0
         try:
             target_joints = inverse_kinematics(
-                target_pose, seed=start_joints, joint_limits=bounds, dh=self._dh
+                target_pose, seed=start_joints, joint_limits=bounds, dh=self._dh, tcp=self._tcp
             )
         except ValueError as exc:
             raise HardwareError(f"mock Cartesian target is unreachable: {exc}") from exc
@@ -120,7 +121,8 @@ class MockRobot:
                 interpolated_pose = interpolate_pose(start_pose, target_pose, fraction)
                 try:
                     interpolated_joints = inverse_kinematics(
-                        interpolated_pose, seed=current_joints, joint_limits=bounds, dh=self._dh
+                        interpolated_pose, seed=current_joints, joint_limits=bounds, dh=self._dh,
+                        tcp=self._tcp,
                     )
                 except ValueError as exc:
                     raise HardwareError(

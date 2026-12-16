@@ -1,15 +1,17 @@
 # URSim smoke test: stage at the simulator's initial pose, then lift 50 mm.
-# Joint targets are radians. Cartesian targets are mm + rotation-vector radians.
+# Joint targets accept target (rad) or target_deg (deg).
+# Cartesian targets are mm + rotation-vector radians.
 steps:
   - action: set_servo
     enabled: true
   - action: move_joints
-    target: [-1.6007, -1.7271, -2.203, -0.808, 1.5951, -0.031]
-    speed: 0.2
-    acceleration: 0.4
+    target_deg: [90, -45, 90, -45, 90, 0]
+    speed: 0.05
+    acceleration: 1.0
+    dwell_s: 0.5
   - action: move_tcp
-    target: [-136.8631, -267.2316, 197.0346, -0.001221, 3.116277, 0.038892]
-    speed: 10.0
+    target: [133.5, -376.3, 76.7, 0, 0, 0]
+    speed: 20.0
     acceleration: 50.0
     dwell_s: 0.5
   - action: set_servo

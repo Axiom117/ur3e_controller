@@ -1,5 +1,7 @@
 import math
+import sys
 import threading
+import types
 import time
 from dataclasses import replace
 from functools import partial
@@ -10,7 +12,7 @@ from ur3e_controller.backends.mock import create_backend
 from ur3e_controller.config import Config
 from ur3e_controller.core.controller import Ur3eController
 from ur3e_controller.errors import HardwareError
-from ur3e_controller.kinematics import UR3E_DH, forward_kinematics
+from ur3e_controller.kinematics import TcpParameters, UR3E_DH, forward_kinematics
 from ur3e_controller.core.script import JointStep, MotionScript, ServoStep, TcpStep
 
 
@@ -115,3 +117,67 @@ def test_mock_backend_uses_configured_dh_parameters() -> None:
         snapshot = controller.snapshot()
     assert snapshot.tcp_pose_mm == pytest.approx(forward_kinematics(joints, dh=dh), abs=1e-6)
     assert snapshot.tcp_pose_mm[:3] != pytest.approx(forward_kinematics(joints)[:3], abs=1e-3)
+
+
+def test_mock_move_tcp_uses_configured_tcp() -> None:
+    tcp = TcpParameters(name="embryo_frame", offset_mm=(0.0, 0.0, 50.0))
+    config = replace(Config(), tcp=tcp)
+    target = (100.0, -200.0, 300.0, 0.0, 0.0, 0.0)
+    script = MotionScript((
+        ServoStep(True),
+        TcpStep(target, 100.0, 250.0),
+    ))
+    with Ur3eController(config) as controller:
+        controller.run_script(script)
+        snapshot = controller.snapshot()
+    assert snapshot.tcp_pose_mm == pytest.approx(target, abs=1e-6)
+    assert forward_kinematics(snapshot.joints_rad, tcp=tcp) == pytest.approx(target, abs=1e-6)
+    flange = forward_kinematics(snapshot.joints_rad)
+    assert math.dist(flange[:3], target[:3]) == pytest.approx(50.0, abs=1e-6)
+
+
+def test_rtde_sets_configured_tcp_offset(monkeypatch) -> None:
+    from ur3e_controller.backends.rtde import RtdeRobot
+
+    control_offsets: list[list[float]] = []
+
+    class FakeControl:
+        def __init__(self, host: str) -> None:
+            self.host = host
+
+        def setTcp(self, offset: list[float]) -> bool:
+            control_offsets.append(offset)
+            return True
+
+        def disconnect(self) -> None:
+            return None
+
+    class FakeReceive:
+        def __init__(self, host: str) -> None:
+            self.host = host
+
+        def getActualQ(self) -> list[float]:
+            return [0.0] * 6
+
+        def getActualTCPPose(self) -> list[float]:
+            return [0.0] * 6
+
+        def disconnect(self) -> None:
+            return None
+
+    monkeypatch.setitem(sys.modules, "rtde_control", types.SimpleNamespace(RTDEControlInterface=FakeControl))
+    monkeypatch.setitem(sys.modules, "rtde_receive", types.SimpleNamespace(RTDEReceiveInterface=FakeReceive))
+
+    tcp = TcpParameters(
+        name="embryo_frame",
+        offset_mm=(10.0, 20.0, 50.0),
+        rotation_deg=(0.0, 0.0, 90.0),
+    )
+    robot = RtdeRobot(replace(Config(), tcp=tcp))
+    robot.connect()
+    try:
+        assert control_offsets == [
+            pytest.approx([0.01, 0.02, 0.05, 0.0, 0.0, math.pi / 2.0], abs=1e-9)
+        ]
+    finally:
+        robot.disconnect()

@@ -16,6 +16,13 @@ dh:
   d: [0.15185, 0.0, 0.0, 0.13105, 0.08535, 0.0921]
   alpha: [1.5707963267948966, 0.0, 0.0, 1.5707963267948966, -1.5707963267948966, 0.0]
 
+# TCP offset relative to the tool flange (DH frame 6), using PolyScope's fields:
+# position in millimetres and RX/RY/RZ as a rotation vector in degrees.
+tcp:
+  name: operation_frame
+  offset_mm: [0.0, 0.0, 30]
+  rotation_deg: [-90.0, 0.0, 0.0]
+
 limits:
   joint_min_rad: [-6.283185307179586, -6.283185307179586, -6.283185307179586,
                   -6.283185307179586, -6.283185307179586, -6.283185307179586]

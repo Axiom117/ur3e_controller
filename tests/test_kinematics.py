@@ -4,8 +4,11 @@ from dataclasses import replace
 import pytest
 
 from ur3e_controller.kinematics import (
+    TcpParameters,
     UR3E_DH,
     forward_kinematics,
+    forward_frames,
+    forward_tcp_frame,
     interpolate_pose,
     inverse_kinematics,
 )
@@ -68,3 +71,43 @@ def test_custom_dh_parameters_round_trip_and_validation() -> None:
         replace(UR3E_DH, alpha=(0.0,) * 6)
     with pytest.raises(ValueError, match=r"a\[0\]"):
         replace(UR3E_DH, a=(0.01, -0.24365, -0.21325, 0.0, 0.0, 0.0))
+
+
+def test_forward_tcp_frame_applies_offset_and_rotation() -> None:
+    joints = (0.2, -1.1, 0.4, -0.8, 0.6, 0.3)
+    flange = forward_frames(joints)[-1]
+    offset = (10.0, 20.0, 30.0)
+    tcp = TcpParameters(
+        name="Tool_flange",
+        offset_mm=offset,
+        rotation_deg=(0.0, 0.0, 90.0),
+    )
+    frame = forward_tcp_frame(joints, tcp=tcp)
+    expected_position = [
+        flange[row][3] + sum(
+            flange[row][col] * offset[col] / 1000.0 for col in range(3)
+        )
+        for row in range(3)
+    ]
+    assert [frame[row][3] for row in range(3)] == pytest.approx(expected_position, abs=1e-9)
+    assert [frame[row][0] for row in range(3)] == pytest.approx(
+        [flange[row][1] for row in range(3)], abs=1e-9
+    )
+    assert [frame[row][2] for row in range(3)] == pytest.approx(
+        [flange[row][2] for row in range(3)], abs=1e-9
+    )
+
+
+def test_kinematics_applies_configured_tcp_to_pose_and_ik() -> None:
+    joints = (0.2, -1.1, 0.4, -0.8, 0.6, 0.3)
+    tcp = TcpParameters(
+        name="embryo_frame",
+        offset_mm=(10.0, 20.0, 50.0),
+        rotation_deg=(0.0, 0.0, 90.0),
+    )
+    flange_pose = forward_kinematics(joints)
+    tcp_pose = forward_kinematics(joints, tcp=tcp)
+    assert tcp_pose != pytest.approx(flange_pose, abs=1e-3)
+    solved = inverse_kinematics(tcp_pose, seed=joints, tcp=tcp)
+    assert _angle_distance(solved, joints) < 1e-6
+    assert forward_kinematics(solved, tcp=tcp) == pytest.approx(tcp_pose, abs=1e-6)

@@ -1,3 +1,4 @@
+import math
 from dataclasses import replace
 from pathlib import Path
 
@@ -70,3 +71,63 @@ def test_config_loads_dh_parameters_and_rejects_invalid_structure(tmp_path: Path
     bad.write_text("dh:\n  alpha: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]\n", encoding="utf-8")
     with pytest.raises(ConfigurationError, match="alpha"):
         load_config(bad)
+
+
+def test_config_loads_tcp_definition_and_rejects_invalid_values(tmp_path: Path) -> None:
+    path = tmp_path / "tcp.yaml"
+    path.write_text(
+        "tcp:\n"
+        "  name: Tool_flange\n"
+        "  offset_mm: [10.0, 20.0, 30.0]\n"
+        "  rotation_deg: [0.0, 0.0, 90.0]\n",
+        encoding="utf-8",
+    )
+    tcp = load_config(path).tcp
+    assert tcp.name == "Tool_flange"
+    assert tcp.offset_mm == (10.0, 20.0, 30.0)
+    assert tcp.rotation_deg == (0.0, 0.0, 90.0)
+
+    bad = tmp_path / "bad_tcp.yaml"
+    bad.write_text("tcp:\n  offset_mm: [1.0, 2.0]\n", encoding="utf-8")
+    with pytest.raises(ConfigurationError, match="tcp.offset_mm"):
+        load_config(bad)
+
+
+def test_move_joints_accepts_degrees(tmp_path: Path) -> None:
+    path = tmp_path / "deg.yaml"
+    path.write_text(
+        "steps:\n"
+        "  - action: set_servo\n    enabled: true\n"
+        "  - action: move_joints\n"
+        "    target_deg: [0, -90, 0, -90, 0, 0]\n"
+        "    speed: 0.5\n"
+        "    acceleration: 1.0\n",
+        encoding="utf-8",
+    )
+    script = load_script(path)
+    step = script.steps[1]
+    assert isinstance(step, JointStep)
+    assert step.target == pytest.approx(
+        (0.0, -math.pi / 2, 0.0, -math.pi / 2, 0.0, 0.0), abs=1e-12
+    )
+    with Ur3eController(replace(Config(), state_publish_endpoint=None)) as controller:
+        controller.run_script(script)
+        assert controller.snapshot().joints_rad[1] == pytest.approx(-math.pi / 2, abs=1e-9)
+
+
+def test_move_joints_rejects_both_or_neither_target_unit(tmp_path: Path) -> None:
+    both = tmp_path / "both.yaml"
+    both.write_text(
+        "steps:\n"
+        "  - action: move_joints\n"
+        "    target: [0, 0, 0, 0, 0, 0]\n"
+        "    target_deg: [0, 0, 0, 0, 0, 0]\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigurationError, match="exactly one of target"):
+        load_script(both)
+
+    neither = tmp_path / "neither.yaml"
+    neither.write_text("steps:\n  - action: move_joints\n    speed: 0.5\n", encoding="utf-8")
+    with pytest.raises(ConfigurationError, match="exactly one of target"):
+        load_script(neither)

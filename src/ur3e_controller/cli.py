@@ -60,6 +60,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 port=args.http_port,
                 model_dir=args.model_dir,
                 dh=config.dh,
+                tcp=config.tcp,
             )
         if args.command == "monitor":
             from .state.monitor import StateMonitor

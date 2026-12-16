@@ -10,7 +10,7 @@ import zmq
 from mrex_contracts import ManipulatorState, ManipulatorStateFlags
 
 from ur3e_controller.errors import ConfigurationError
-from ur3e_controller.kinematics import UR3E_DH, forward_frames
+from ur3e_controller.kinematics import TcpParameters, UR3E_DH, forward_frames, forward_tcp_frame
 from ur3e_controller.state.mirror import STATE_TOPIC, STATE_TOPIC_SIZE, STATE_WIRE_SIZE
 from ur3e_controller.viewer import (
     StateHub,
@@ -135,12 +135,12 @@ def test_viewer_display_config_is_loaded_and_rendered(tmp_path) -> None:
     assert defaults["arm"] == {
         "link_colors": ["#6e7681", "#58a6ff", "#d2a8ff", "#3fb950", "#f0883e", "#f85149", "#8b949e"],
     }
-    assert '"ghost":{"color":"#ffc729","alpha":0.42}' in render_viewer_html()
+    assert '"ghost":{"color":"#e7ecef","alpha":0.42}' in render_viewer_html()
 
     text = DISPLAY_CONFIG_PATH.read_text(encoding="utf-8")
     custom_path = tmp_path / "display.yaml"
     custom_path.write_text(
-        text.replace('color: "#ffc729"', 'color: "#00ff00"')
+        text.replace('color: "#e7ecef"', 'color: "#00ff00"')
         .replace("alpha: 0.42", "alpha: 0.25")
         .replace('- "#6e7681"', '- "#112233"', 1),
         encoding="utf-8",
@@ -265,3 +265,33 @@ def test_state_hub_expires_idle_preview_channel() -> None:
     time.sleep(0.06)
     _, expired = hub.latest(channel="preview")
     assert expired is None
+
+
+def test_viewer_payload_tcp_uses_configured_tcp() -> None:
+    tcp = TcpParameters(
+        name="Tool_flange",
+        offset_mm=(0.0, 0.0, 50.0),
+        rotation_deg=(0.0, 0.0, 90.0),
+    )
+    hub = StateHub()
+    server = ViewerHTTPServer(
+        ("127.0.0.1", 0), hub, "tcp://127.0.0.1:5561", tcp=tcp
+    )
+    thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+    )
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        frame = _frame()
+        hub.publish(frame)
+        with urllib.request.urlopen(base + "/state", timeout=2) as response:
+            payload = json.loads(response.read())
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+    expected = forward_tcp_frame(frame.joint_positions, tcp=tcp)
+    assert payload["tcp"] == [list(row) for row in expected]
+    assert payload["tcp_name"] == "Tool_flange"
+    assert payload["tcp"] != payload["frames"][6]

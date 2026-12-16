@@ -7,7 +7,7 @@ from typing import Any, Literal, Mapping
 import yaml
 
 from .errors import ConfigurationError
-from .kinematics import DhParameters, UR3E_DH
+from .kinematics import DhParameters, TcpParameters, UR3E_DH, UR3E_TCP
 from .units import Joints, joints
 
 Limits = tuple[tuple[float, float], ...]
@@ -39,6 +39,7 @@ class Config:
     disable_servos_on_stop: bool = False
     mock_realtime: bool = False
     dh: DhParameters = UR3E_DH
+    tcp: TcpParameters = UR3E_TCP
     limits: MotionLimits = field(default_factory=lambda: MotionLimits(
         joint_min_rad=(-6.283185307179586,) * 6,
         joint_max_rad=(6.283185307179586,) * 6,
@@ -107,6 +108,20 @@ def _xyz(document: Mapping[str, Any], key: str) -> tuple[float, float, float]:
     return _vector(document, key, 3)  # type: ignore[return-value]
 
 
+def _tcp_parameters(document: Mapping[str, Any]) -> TcpParameters:
+    raw_tcp = _mapping(document.get("tcp", {}), "tcp")
+    _fields(raw_tcp, {"name", "offset_mm", "rotation_deg"}, "tcp")
+    name = raw_tcp.get("name", UR3E_TCP.name)
+    if not isinstance(name, str) or not name:
+        raise ConfigurationError("tcp.name must be a non-empty string")
+    offset = _vector(raw_tcp, "offset_mm", 3, label="tcp.offset_mm") if "offset_mm" in raw_tcp else UR3E_TCP.offset_mm
+    rotation = _vector(raw_tcp, "rotation_deg", 3, label="tcp.rotation_deg") if "rotation_deg" in raw_tcp else UR3E_TCP.rotation_deg
+    try:
+        return TcpParameters(name=name, offset_mm=offset, rotation_deg=rotation)  # type: ignore[arg-type]
+    except ValueError as exc:
+        raise ConfigurationError(str(exc)) from exc
+
+
 def load_config(path: str | Path | None = None) -> Config:
     """Read standalone configuration; no superproject paths are required."""
     if path is None:
@@ -116,7 +131,7 @@ def load_config(path: str | Path | None = None) -> Config:
     except (OSError, yaml.YAMLError) as exc:
         raise ConfigurationError(f"cannot read config: {exc}") from exc
     _fields(document, {"host", "backend", "state_publish_endpoint", "state_rate_hz",
-                       "command_timeout_s", "disable_servos_on_stop", "mock_realtime", "dh", "limits"}, "config")
+                       "command_timeout_s", "disable_servos_on_stop", "mock_realtime", "dh", "tcp", "limits"}, "config")
     backend = document.get("backend", "mock")
     if backend not in ("mock", "rtde"):
         raise ConfigurationError("backend must be 'mock' or 'rtde'")
@@ -153,6 +168,7 @@ def load_config(path: str | Path | None = None) -> Config:
         disable_servos_on_stop=bool(document.get("disable_servos_on_stop", False)),
         mock_realtime=bool(document.get("mock_realtime", False)),
         dh=_dh_parameters(document),
+        tcp=_tcp_parameters(document),
         limits=limits,
     )
     if any(low >= high for low, high in config.limits.joint_bounds()):

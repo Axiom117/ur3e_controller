@@ -1,5 +1,6 @@
 # Module-private experiment input, not an M-REx L0 document.
-# Joint targets are radians. Cartesian targets are mm + rotation-vector radians.
+# Joint targets accept target (rad) or target_deg (deg).
+# Cartesian targets are mm + rotation-vector radians.
 steps:
   - action: set_servo
     enabled: true

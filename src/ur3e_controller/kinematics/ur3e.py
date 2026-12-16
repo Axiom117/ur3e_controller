@@ -64,6 +64,30 @@ UR3E_DH = DhParameters(
 )
 
 
+@dataclass(frozen=True, slots=True)
+class TcpParameters:
+    """TCP offset relative to the tool flange (DH frame 6).
+
+    Fields follow PolyScope's TCP Offset dialog: position in millimetres and
+    RX/RY/RZ as a rotation-vector (axis-angle) in degrees.
+    """
+
+    name: str = "Tool_flange"
+    offset_mm: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    rotation_deg: tuple[float, float, float] = (0.0, 0.0, 0.0)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.name, str) or not self.name.strip():
+            raise ValueError("tcp name must be a non-empty string")
+        offset = _check_values(self.offset_mm, 3, "tcp offset_mm")
+        rotation = _check_values(self.rotation_deg, 3, "tcp rotation_deg")
+        object.__setattr__(self, "offset_mm", offset)
+        object.__setattr__(self, "rotation_deg", rotation)
+
+
+UR3E_TCP = TcpParameters()
+
+
 def _matmul(left: Matrix, right: Matrix) -> Matrix:
     return [
         [sum(left[row][k] * right[k][col] for k in range(len(right))) for col in range(len(right[0]))]
@@ -177,6 +201,27 @@ def _forward_matrix(q: Sequence[float], dh: DhParameters) -> Matrix:
     return _forward_transforms(q, dh)[-1]
 
 
+def _tcp_transform(tcp: TcpParameters) -> Matrix:
+    rotation = _rotation_vector_to_matrix(tuple(math.radians(value) for value in tcp.rotation_deg))
+    return [
+        [rotation[0][0], rotation[0][1], rotation[0][2], tcp.offset_mm[0] / 1000.0],
+        [rotation[1][0], rotation[1][1], rotation[1][2], tcp.offset_mm[1] / 1000.0],
+        [rotation[2][0], rotation[2][1], rotation[2][2], tcp.offset_mm[2] / 1000.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
+
+
+def forward_tcp_frame(
+    joint_positions: Sequence[float],
+    *,
+    dh: DhParameters = UR3E_DH,
+    tcp: TcpParameters = UR3E_TCP,
+) -> Matrix:
+    """Return the homogeneous TCP transform in metres (flange * TCP offset)."""
+    q = _check_six(joint_positions, "joints")
+    return _matmul(_forward_matrix(q, dh), _tcp_transform(tcp))
+
+
 def forward_frames(
     joint_positions: Sequence[float],
     *,
@@ -187,14 +232,7 @@ def forward_frames(
     return _forward_transforms(q, dh)
 
 
-def forward_kinematics(
-    joint_positions: Sequence[float],
-    *,
-    dh: DhParameters = UR3E_DH,
-) -> PoseMm:
-    """Return TCP pose in mm + rotation-vector radians for the given DH table."""
-    q = _check_six(joint_positions, "joints")
-    transform = _forward_matrix(q, dh)
+def _matrix_to_pose(transform: Matrix) -> PoseMm:
     rotation = [[transform[row][col] for col in range(3)] for row in range(3)]
     rx, ry, rz = _rotation_matrix_to_vector(rotation)
     return (
@@ -205,6 +243,45 @@ def forward_kinematics(
         ry,
         rz,
     )
+
+
+def _pose_to_matrix(pose_mm: Sequence[float]) -> Matrix:
+    pose = _check_six(pose_mm, "pose")
+    rotation = _rotation_vector_to_matrix(pose[3:6])
+    return [
+        [rotation[0][0], rotation[0][1], rotation[0][2], pose[0] / 1000.0],
+        [rotation[1][0], rotation[1][1], rotation[1][2], pose[1] / 1000.0],
+        [rotation[2][0], rotation[2][1], rotation[2][2], pose[2] / 1000.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
+
+
+def _invert_transform(transform: Matrix) -> Matrix:
+    rotation = [[transform[row][col] for col in range(3)] for row in range(3)]
+    transposed = _transpose3(rotation)
+    translation = [transform[row][3] for row in range(3)]
+    inverse_translation = [
+        -sum(transposed[row][col] * translation[col] for col in range(3))
+        for row in range(3)
+    ]
+    return [
+        [transposed[0][0], transposed[0][1], transposed[0][2], inverse_translation[0]],
+        [transposed[1][0], transposed[1][1], transposed[1][2], inverse_translation[1]],
+        [transposed[2][0], transposed[2][1], transposed[2][2], inverse_translation[2]],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
+
+
+def forward_kinematics(
+    joint_positions: Sequence[float],
+    *,
+    dh: DhParameters = UR3E_DH,
+    tcp: TcpParameters = UR3E_TCP,
+) -> PoseMm:
+    """Return TCP pose in mm + rotation-vector radians for the given DH table."""
+    q = _check_six(joint_positions, "joints")
+    transform = _matmul(_forward_matrix(q, dh), _tcp_transform(tcp))
+    return _matrix_to_pose(transform)
 
 
 def _wrap(angle: float) -> float:
@@ -237,14 +314,17 @@ def inverse_kinematics(
     seed: Sequence[float] | None = None,
     joint_limits: Sequence[tuple[float, float]] | None = None,
     dh: DhParameters = UR3E_DH,
+    tcp: TcpParameters = UR3E_TCP,
 ) -> Joints:
     """Solve UR3e IK analytically and return the solution nearest ``seed``.
 
-    ``pose_mm`` uses the public mm + rotation-vector radians convention. A
+    ``pose_mm`` is the configured TCP pose in mm + rotation-vector radians. A
     ``ValueError`` is raised when the pose is unreachable within the optional
     per-joint limits.
     """
-    pose = _check_six(pose_mm, "pose")
+    pose = _matrix_to_pose(
+        _matmul(_pose_to_matrix(pose_mm), _invert_transform(_tcp_transform(tcp)))
+    )
     current = _check_six(seed, "seed") if seed is not None else (0.0,) * 6
     bounds = None
     if joint_limits is not None:
