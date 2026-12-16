@@ -1,0 +1,24 @@
+# Interactive operator session: named TCP waypoints and named motion sequences.
+# Waypoint targets are millimetres plus rotation-vector radians; speed is mm/s
+# and acceleration is mm/s^2. The operator types only command names.
+waypoints:
+  mesh_view:
+    target: [133.5, -376.3, 76.7, 0.0, 0.0, 0.0]
+    speed: 10.0
+    acceleration: 50.0
+  mesh_safe:
+    target: [133.5, -376.3, 75.0, 0.0, 0.0, 0.0]
+    speed: 10.0
+    acceleration: 50.0
+  glass_safe:
+    target: [133.5, -385.0, 75.0, 0.0, 0.0, 0.0]
+    speed: 10.0
+    acceleration: 50.0
+  glass_view:
+    target: [133.5, -385.0, 76.7, 0.0, 0.0, 0.0]
+    speed: 10.0
+    acceleration: 50.0
+
+commands:
+  to_glass: [mesh_safe, glass_safe, glass_view]
+  to_mesh: [glass_safe, mesh_safe, mesh_view]

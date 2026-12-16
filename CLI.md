@@ -11,6 +11,8 @@
 | 命令 | 作用 | 是否连接机器人 |
 |---|---|---|
 | `validate-script <script>` | 校验脚本结构、限位、速度/加速度，不建立连接 | 否 |
+| `validate-session <session>` | 校验会话文件中的命名 waypoint 与命令，不建立连接 | 否 |
+| `session <session>` | 交互式命名命令会话，等待操作者输入触发每条运动 | 是（按配置） |
 | `show-config` | 打印解析后的完整配置（JSON） | 否 |
 | `run-script <script>` | 校验并执行运动脚本（Mock 或 RTDE） | 是（按配置） |
 | `monitor` | 常驻只读状态发布（Digital Twin） | 是（只读 RTDE） |
@@ -138,7 +140,54 @@ uv run ur3e --config configs/ur3e.local.yaml run-script scripts/experiment.local
 
 ---
 
-## 4. monitor
+## 4. validate-session 与 session
+
+适用于需要操作者手动完成微工具动作、UR3e 只在确认后执行固定工位切换的实验场景。
+会话文件包含命名 TCP waypoint 和命名运动命令，操作者只输入命令名，不在终端输入位姿。
+
+```yaml
+waypoints:
+  mesh_view:
+    target: [100.0, -200.0, 300.0, 0.0, 0.0, 0.0]
+    speed: 10.0
+    acceleration: 50.0
+  mesh_safe:
+    target: [100.0, -200.0, 360.0, 0.0, 0.0, 0.0]
+  glass_view:
+    target: [100.0, -150.0, 300.0, 0.0, 0.0, 0.0]
+commands:
+  to_glass: [mesh_safe, glass_safe, glass_view]
+  to_mesh: [glass_safe, mesh_safe, mesh_view]
+```
+
+字段：
+
+- `waypoints.<name>.target`：TCP 目标 `[x, y, z, rx, ry, rz]`，mm + 旋转向量 rad；
+- `speed`（默认 20 mm/s）、`acceleration`（默认 100 mm/s²）；
+- `commands.<name>`：waypoint 名称的有序列表；命令名不能为保留字
+  `status`/`help`/`quit` 等。
+
+```bash
+# 只校验，不连接机器人
+uv run ur3e --config <config.yaml> validate-session scripts/session.example.yaml
+
+# 交互会话（Mock 无需 --yes；RTDE 必须 --yes）
+uv run ur3e --config <config.yaml> session scripts/session.example.yaml
+uv run ur3e --config configs/ur3e.sim.yaml session scripts/session.local.yaml --yes
+```
+
+会话行为：
+
+- 连接前一次性校验所有 waypoint 的包络、速度与加速度；
+- 建立一次连接，启动时打开 servo 门禁，并在命令之间保持连接和当前位置；
+- 输入 `help` 查看命令列表，`status` 打印当前 TCP/关节状态，`quit`/`q` 结束会话；
+- 输入命令名执行对应 waypoint 序列，完成后等待下一条输入；
+- 支持与 `run-script` 相同的 `--dry-run`、`--yes`、`--no-publish`；
+- 运动失败时以退出码 `2` 结束会话并保持当前位置，不会继续执行后续运动。
+
+---
+
+## 5. monitor
 
 ```bash
 uv run ur3e --config <config.yaml> monitor
@@ -179,7 +228,7 @@ uv run ur3e --config configs/ur3e.sim.yaml run-script scripts/ursim.smoke.yaml -
 
 ---
 
-## 5. view
+## 6. view
 
 ```bash
 uv run ur3e view [选项]
@@ -308,6 +357,7 @@ uv run ur3e --config configs/ur3e.local.yaml run-script scripts/experiment.local
 | `scripts/dry_run.example.yaml` | 基本 Mock 脚本（set_servo / move_joints / set_servo） |
 | `scripts/dry_run.example_2.yaml` | 当前实验脚本（set_servo / move_tcp / set_servo） |
 | `scripts/dry_run.homing_state.yaml` | 归位状态示例脚本 |
+| `scripts/session.example.yaml` | 交互式命名 waypoint/命令会话示例 |
 | `scripts/ursim.smoke.yaml` | URSim 冒烟脚本（初始位 → TCP 抬升 50 mm） |
 
 脚本字段与单位见 [README.md](README.md) 的 “Script format” 与 `scripts/dry_run.example.yaml`：
@@ -327,6 +377,10 @@ uv run ur3e --config CONFIG show-config
 
 # 跑脚本（Mock 加 --dry-run；RTDE 加 --yes）
 uv run ur3e --config CONFIG run-script SCRIPT [--dry-run] [--yes] [--no-publish]
+
+# 交互会话（人工触发命名命令）
+uv run ur3e --config CONFIG validate-session SESSION
+uv run ur3e --config CONFIG session SESSION [--dry-run] [--yes] [--no-publish]
 
 # 常驻只读状态（手动启动，Ctrl+C 停止）
 uv run ur3e --config CONFIG monitor

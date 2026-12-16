@@ -138,3 +138,40 @@ def test_dry_run_forces_realtime_mock_motion(monkeypatch, tmp_path) -> None:
     ]) == 0
     assert captured["config"].backend == "mock"
     assert captured["config"].mock_realtime is True
+
+
+def test_validate_session_opens_no_connection(capsys) -> None:
+    assert main(["validate-session", str(ROOT / "scripts" / "session.example.yaml")]) == 0
+    assert "2 commands; no robot connection opened" in capsys.readouterr().out
+
+
+def test_session_runs_operator_commands_with_mock(monkeypatch, capsys) -> None:
+    replies = iter(["status", "to_glass", "status", "bogus", "quit"])
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(replies))
+    assert main(["session", str(ROOT / "scripts" / "session.example.yaml")]) == 0
+    output = capsys.readouterr().out
+    assert "to_glass completed" in output
+    assert "tcp_mm=[100.000, -150.000, 300.000" in output
+    assert "unknown command 'bogus'" in output
+
+
+def test_session_requires_yes_for_rtde(monkeypatch, tmp_path, capsys) -> None:
+    config_path = tmp_path / "rtde.yaml"
+    config_path.write_text("backend: rtde\n", encoding="utf-8")
+    monkeypatch.setattr("builtins.input", lambda prompt="": "quit")
+    assert main([
+        "--config", str(config_path),
+        "session", str(ROOT / "scripts" / "session.example.yaml"),
+    ]) == 2
+    assert "refusing real motion without --yes" in capsys.readouterr().err
+
+
+def test_session_dry_run_forces_mock_and_skips_yes(monkeypatch, tmp_path) -> None:
+    config_path = tmp_path / "rtde.yaml"
+    config_path.write_text("backend: rtde\nmock_realtime: false\n", encoding="utf-8")
+    monkeypatch.setattr("builtins.input", lambda prompt="": "quit")
+    assert main([
+        "--config", str(config_path),
+        "session", str(ROOT / "scripts" / "session.example.yaml"),
+        "--dry-run",
+    ]) == 0

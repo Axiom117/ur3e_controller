@@ -131,3 +131,77 @@ def test_move_joints_rejects_both_or_neither_target_unit(tmp_path: Path) -> None
     neither.write_text("steps:\n  - action: move_joints\n    speed: 0.5\n", encoding="utf-8")
     with pytest.raises(ConfigurationError, match="exactly one of target"):
         load_script(neither)
+
+
+def test_session_loads_named_waypoints_and_commands(tmp_path: Path) -> None:
+    from ur3e_controller.core.session import command_script, load_session, validate_session
+
+    path = tmp_path / "session.yaml"
+    path.write_text(
+        "waypoints:\n"
+        "  mesh:\n"
+        "    target: [100.0, -200.0, 300.0, 0.0, 0.0, 0.0]\n"
+        "    speed: 10.0\n"
+        "    acceleration: 50.0\n"
+        "  mesh_high:\n"
+        "    target: [100.0, -200.0, 360.0, 0.0, 0.0, 0.0]\n"
+        "commands:\n"
+        "  lift: [mesh, mesh_high]\n",
+        encoding="utf-8",
+    )
+    procedure = load_session(path)
+    assert list(procedure.commands) == ["lift"]
+    assert procedure.commands["lift"] == ("mesh", "mesh_high")
+    assert procedure.waypoints["mesh"].speed_mm_s == 10.0
+    assert procedure.waypoints["mesh_high"].speed_mm_s == 20.0
+    validate_session(procedure, Config())
+    steps = command_script(procedure, "lift").steps
+    assert all(isinstance(step, TcpStep) for step in steps)
+    assert [step.target for step in steps if isinstance(step, TcpStep)] == [
+        (100.0, -200.0, 300.0, 0.0, 0.0, 0.0),
+        (100.0, -200.0, 360.0, 0.0, 0.0, 0.0),
+    ]
+
+
+def test_session_rejects_unknown_waypoint_and_reserved_command(tmp_path: Path) -> None:
+    from ur3e_controller.core.session import load_session
+
+    unknown = tmp_path / "unknown.yaml"
+    unknown.write_text(
+        "waypoints:\n"
+        "  mesh:\n"
+        "    target: [100.0, -200.0, 300.0, 0.0, 0.0, 0.0]\n"
+        "commands:\n"
+        "  go: [mesh, missing]\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigurationError, match="unknown waypoint 'missing'"):
+        load_session(unknown)
+
+    reserved = tmp_path / "reserved.yaml"
+    reserved.write_text(
+        "waypoints:\n"
+        "  mesh:\n"
+        "    target: [100.0, -200.0, 300.0, 0.0, 0.0, 0.0]\n"
+        "commands:\n"
+        "  status: [mesh]\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigurationError, match="reserved"):
+        load_session(reserved)
+
+
+def test_session_validates_waypoints_before_connecting(tmp_path: Path) -> None:
+    from ur3e_controller.core.session import load_session, validate_session
+
+    path = tmp_path / "out_of_envelope.yaml"
+    path.write_text(
+        "waypoints:\n"
+        "  mesh:\n"
+        "    target: [100.0, -200.0, -10.0, 0.0, 0.0, 0.0]\n"
+        "commands:\n"
+        "  go: [mesh]\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(SafetyError, match="waypoint 'mesh'.*Cartesian axis 2"):
+        validate_session(load_session(path), Config())

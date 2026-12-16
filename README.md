@@ -8,6 +8,10 @@ into the macOS kernel process.
 ## Current scope
 
 - YAML scripts: servo gating, joint PTP, Cartesian PTP, dwell.
+- Interactive operator session (`ur3e session`): named TCP waypoints and named
+  motion sequences validated before connecting; the operator types only command
+  names and the session holds one controller connection and servo gate open
+  between motions.
 - Mock backend for development and dry runs; no hardware required, with
   optional interruptible 10 ms real-time interpolation and UR3e FK/IK so joint
   and TCP state stay consistent.
@@ -298,6 +302,33 @@ steps:
 `move_joints` accepts either `target` in radians or `target_deg` in degrees
 (exactly one). Joint speed/acceleration stay in rad/s and rad/s²; Cartesian
 targets stay in mm plus rotation-vector radians.
+
+## Operator session format
+
+For experiments with manual micro-tool steps, `ur3e session` keeps one
+controller connection and servo gate open and waits indefinitely for the
+operator to type a named command. Waypoints are TCP targets (mm plus
+rotation-vector radians); commands are named waypoint sequences. All waypoints
+are validated against the configured limits before connecting, and terminal
+input never accepts poses or coordinates. See
+[scripts/session.example.yaml](scripts/session.example.yaml):
+
+```yaml
+waypoints:
+  mesh_view:
+    target: [100.0, -200.0, 300.0, 0.0, 0.0, 0.0]
+    speed: 10.0
+    acceleration: 50.0
+  glass_view:
+    target: [100.0, -150.0, 300.0, 0.0, 0.0, 0.0]
+commands:
+  to_glass: [mesh_safe, glass_safe, glass_view]
+  to_mesh: [glass_safe, mesh_safe, mesh_view]
+```
+
+Session commands are `status`, `help`, `quit`/`q` and the names defined under
+`commands:`. `validate-session` checks the same file without opening a robot
+connection.
 
 ## State mirror wire format
 
